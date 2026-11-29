@@ -61,10 +61,11 @@ def build_mod(target: str) -> Path:
 
 def check_syntax() -> bool:
     """Validate Python and XML syntax across the entire project."""
+    ignored = {"__pycache__", "build", ".venv", ".git"}
     ok = True
     py_files = [
         p for p in ROOT_DIR.rglob("*.py")
-        if "__pycache__" not in p.parts and "build" not in p.parts
+        if not any(part in ignored for part in p.parts)
     ]
     for p in sorted(py_files):
         try:
@@ -75,7 +76,7 @@ def check_syntax() -> bool:
 
     xml_files = [
         p for p in ROOT_DIR.rglob("*.xml")
-        if "build" not in p.parts
+        if not any(part in ignored for part in p.parts)
     ]
     for p in sorted(xml_files):
         try:

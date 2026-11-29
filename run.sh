@@ -12,3 +12,4 @@ fi
 
 echo "Uruchamianie MaroFFB Studio z: $PY"
 exec "$PY" "$ROOT/ffbGui.py" "$@"
+

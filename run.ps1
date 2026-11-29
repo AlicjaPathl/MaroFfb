@@ -9,3 +9,4 @@ if (-not $Py) { $Py = "python" }
 
 Write-Host "Uruchamianie MaroFFB Studio z: $Py" -ForegroundColor Cyan
 & $Py (Join-Path $Root "ffbGui.py") @args
+

@@ -3,4 +3,6 @@ __pycache__/
 *$py.class
 *.log
 .directory
+.venv/
 build/
+maroffb_profiles.json

@@ -12,3 +12,4 @@ if exist "%ROOT%.venv\Scripts\python.exe" (
 
 echo Uruchamianie MaroFFB Studio z: %PY%
 "%PY%" "%ROOT%ffbGui.py" %*
+
