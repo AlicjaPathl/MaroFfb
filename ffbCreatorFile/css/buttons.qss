@@ -1,0 +1,50 @@
+QPushButton {
+    background-color: #202634;
+    color: #f1f5f9;
+    border: 1px solid #323d52;
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: #2a3346;
+    border-color: #42516d;
+}
+
+QPushButton:pressed {
+    background-color: #171c26;
+}
+
+QPushButton#PrimaryButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #06b6d4);
+    border: none;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QPushButton#PrimaryButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369a1, stop:1 #0891b2);
+}
+
+QPushButton#PrimaryButton:pressed {
+    background: #075985;
+}
+
+QPushButton#StopButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #dc2626, stop:1 #ef4444);
+    border: none;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QPushButton#StopButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #b91c1c, stop:1 #dc2626);
+}
+
+QPushButton#StopButton:pressed {
+    background: #991b1b;
+}

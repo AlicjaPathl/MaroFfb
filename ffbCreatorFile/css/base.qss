@@ -1,0 +1,33 @@
+QMainWindow {
+    background-color: #0f1117;
+}
+
+QWidget#CentralWidget {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0d0f14, stop:1 #151821);
+}
+
+QLabel {
+    color: #cbd5e1;
+    font-size: 13px;
+}
+
+QLabel#TitleLabel {
+    color: #f8fafc;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+QLabel#SubtitleLabel {
+    color: #94a3b8;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+QLabel#SectionHeader {
+    color: #38bdf8;
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}

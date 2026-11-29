@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<modDesc descVersion="92">
+    <author>Maro &amp; Antigravity</author>
+    <version>1.0.0.0</version>
+    <title>
+        <en>MaroFFB - Advanced Shifter &amp; Force Feedback Bridge</en>
+        <pl>MaroFFB - Zaawansowany Shifter &amp; Mostek Force Feedback</pl>
+    </title>
+    <description>
+        <en><![CDATA[MaroFFB combines 18-gear shifter range extensions (+0, +6, +12, +18), Automatic D/N/R hardware shifting, and ultra low-latency telemetry streaming for direct FFB steering wheels.]]></en>
+        <pl><![CDATA[MaroFFB łączy rozszerzenie biegów (+0, +6, +12, +18), obsługę trybów D/N/R dla skrzyń automatycznych na fizycznym shifterze oraz ultraniskie opóźnienie telemetrii dla kierownic z Force Feedback.]]></pl>
+    </description>
+    <multiplayer supported="true"/>
+    <iconFilename>icon_maroffb.dds</iconFilename>
+
+    <extraSourceFiles>
+        <sourceFile filename="scripts/maroFfbRegister.lua" />
+    </extraSourceFiles>
+
+    <l10n filenamePrefix="l10n/l10n" />
+
+    <actions>
+        <action name="MARO_GEAR_1" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_2" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_3" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_4" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_5" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_6" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_7" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_GEAR_8" category="VEHICLE" ignoreComboMask="false" />
+
+        <action name="MARO_SHIFT_UP" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_SHIFT_DOWN" category="VEHICLE" ignoreComboMask="false" />
+        <action name="MARO_OPEN_MENU" category="VEHICLE" ignoreComboMask="false" />
+    </actions>
+
+    <inputBinding>
+        <actionBinding action="MARO_GEAR_1" />
+        <actionBinding action="MARO_GEAR_2" />
+        <actionBinding action="MARO_GEAR_3" />
+        <actionBinding action="MARO_GEAR_4" />
+        <actionBinding action="MARO_GEAR_5" />
+        <actionBinding action="MARO_GEAR_6" />
+        <actionBinding action="MARO_GEAR_7" />
+        <actionBinding action="MARO_GEAR_8" />
+
+        <actionBinding action="MARO_SHIFT_UP" />
+        <actionBinding action="MARO_SHIFT_DOWN" />
+        <actionBinding action="MARO_OPEN_MENU">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_lctrl KEY_slash" />
+        </actionBinding>
+    </inputBinding>
+</modDesc>

@@ -1,0 +1,19 @@
+/* UDP Telemetry Card */
+QFrame#TelemetryCard {
+    background-color: #121620;
+    border: 1px solid #1f2737;
+    border-radius: 10px;
+    padding: 12px;
+}
+
+QLabel#UdpStatusOnline {
+    color: #10b981;
+    font-weight: 700;
+    font-size: 13px;
+}
+
+QLabel#UdpStatusOffline {
+    color: #ef4444;
+    font-weight: 700;
+    font-size: 13px;
+}
