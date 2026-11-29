@@ -56,8 +56,11 @@ class RadioSlot:
 
         self.profile = QWebEngineProfile(f"MaroFFB_Radio_{self.profile_name}", self._parent)
         try:
+            cache_dir = os.path.join(self.profile_dir, "cache")
             os.makedirs(self.profile_dir, exist_ok=True)
+            os.makedirs(cache_dir, exist_ok=True)
             self.profile.setPersistentStoragePath(self.profile_dir)
+            self.profile.setCachePath(cache_dir)
             self.profile.setPersistentCookiesPolicy(
                 QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
             )
@@ -141,7 +144,11 @@ class RadioEngine:
     - W trybie CLIENT nie potrzeba slotu — dane muzyczne przychodzą z FS telemetrii
     """
 
-    BASE_PROFILE_DIR = os.path.expanduser("~/.local/share/MaroFFB_YT")
+    BASE_PROFILE_DIR = (
+        os.path.join(os.environ["LOCALAPPDATA"], "MaroFFB_Studio", "yt_profiles")
+        if os.name == "nt" and os.environ.get("LOCALAPPDATA")
+        else os.path.expanduser("~/.local/share/MaroFFB_YT")
+    )
 
     def __init__(self, parent=None):
         self._parent = parent

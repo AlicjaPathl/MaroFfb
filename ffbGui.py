@@ -2131,7 +2131,7 @@ def main():
         print(get_version_string())
         sys.exit(0)
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
-        "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess"
+        "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess --log-level=3"
     )
     app = QApplication(sys.argv)
     window = FFBMainWindow()
