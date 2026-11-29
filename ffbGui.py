@@ -527,25 +527,66 @@ class FFBMainWindow(QMainWindow):
 
         layout.addWidget(conn_card)
 
-        # ── Główny panel: HOST = przeglądarka + zarządzanie kontami | CLIENT = info ──
+        # ── Główny panel: HOST = zarządzanie kontami | CLIENT = status odbiornika ──
         self.radio_host_panel = QWidget()
         self._init_radio_host_panel()
 
         self.radio_client_panel = QWidget()
         self._init_radio_client_panel()
 
-        # Stackujemy panele — pokazujemy odpowiedni w zależności od trybu
         self.radio_host_panel.setVisible(True)
         self.radio_client_panel.setVisible(False)
 
-        layout.addWidget(self.radio_host_panel, stretch=1)
-        layout.addWidget(self.radio_client_panel, stretch=1)
+        layout.addWidget(self.radio_host_panel)
+        layout.addWidget(self.radio_client_panel)
+
+        # ── Wspólna przeglądarka YT Music (widoczna dla Hosta i Klienta, sterowana przez Pythona) ──
+        if WEBENGINE_AVAILABLE:
+            default_slot = self.radio_engine.slots[0]
+            default_slot.create_browser()
+            default_slot.load_yt_music()
+            self.radio_browser_container = QWidget()
+            self.radio_browser_layout = QVBoxLayout(self.radio_browser_container)
+            self.radio_browser_layout.setContentsMargins(0, 0, 0, 0)
+            if default_slot.browser is not None:
+                self.radio_browser_layout.addWidget(default_slot.browser)
+            layout.addWidget(self.radio_browser_container, stretch=1)
+        else:
+            fallback_card = QFrame()
+            fallback_card.setObjectName("Card")
+            fb_layout = QVBoxLayout(fallback_card)
+            fb_layout.setContentsMargins(24, 36, 24, 36)
+            fb_layout.setSpacing(14)
+            fb_layout.setAlignment(Qt.AlignCenter)
+
+            fb_title = QLabel("Wbudowana przeglądarka YouTube Music niedostępna")
+            fb_title.setObjectName("SectionHeader")
+            fb_title.setAlignment(Qt.AlignCenter)
+            fb_layout.addWidget(fb_title)
+
+            fb_desc = QLabel(
+                "Moduł QtWebEngineWidgets nie jest zainstalowany w bieżącym środowisku Pythona.\n"
+                "Zainstaluj pakiet 'PySide6-Addons', aby korzystać z wbudowanego odtwarzacza YT Music,\n"
+                "lub otwórz YouTube Music w zewnętrznej przeglądarce."
+            )
+            fb_desc.setAlignment(Qt.AlignCenter)
+            fb_desc.setWordWrap(True)
+            fb_layout.addWidget(fb_desc)
+
+            btn_open_ext = QPushButton("Otwórz YouTube Music w przeglądarce")
+            btn_open_ext.setObjectName("PrimaryButton")
+            btn_open_ext.setCursor(Qt.PointingHandCursor)
+            btn_open_ext.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl("https://music.youtube.com/library/playlists"))
+            )
+            fb_layout.addWidget(btn_open_ext, alignment=Qt.AlignCenter)
+            layout.addWidget(fallback_card, stretch=1)
 
     def _init_radio_host_panel(self):
-        """Panel HOST: przeglądarka YT Music + przyciski broadcast + zarządzanie kontami."""
+        """Panel HOST: przyciski broadcast + zarządzanie kontami YT."""
         layout = QVBoxLayout(self.radio_host_panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # Akcje hosta
         action_card = QFrame()
@@ -593,93 +634,44 @@ class FFBMainWindow(QMainWindow):
 
         layout.addWidget(action_card)
 
-        # Przeglądarka YT Music (lub fallback)
-        if WEBENGINE_AVAILABLE:
-            # Domyślnie tworzymy przeglądarkę pierwszego slotu
-            default_slot = self.radio_engine.slots[0]
-            default_slot.create_browser()
-            self.radio_browser_container = QWidget()
-            self.radio_browser_layout = QVBoxLayout(self.radio_browser_container)
-            self.radio_browser_layout.setContentsMargins(0, 0, 0, 0)
-            if default_slot.browser is not None:
-                self.radio_browser_layout.addWidget(default_slot.browser)
-            layout.addWidget(self.radio_browser_container, stretch=1)
-        else:
-            fallback_card = QFrame()
-            fallback_card.setObjectName("Card")
-            fb_layout = QVBoxLayout(fallback_card)
-            fb_layout.setContentsMargins(24, 36, 24, 36)
-            fb_layout.setSpacing(14)
-            fb_layout.setAlignment(Qt.AlignCenter)
-
-            fb_title = QLabel("Wbudowana przeglądarka YouTube Music niedostępna")
-            fb_title.setObjectName("SectionHeader")
-            fb_title.setAlignment(Qt.AlignCenter)
-            fb_layout.addWidget(fb_title)
-
-            fb_desc = QLabel(
-                "Moduł QtWebEngineWidgets nie jest zainstalowany w bieżącym środowisku Pythona.\n"
-                "Zainstaluj pakiet 'PySide6-Addons', aby korzystać z wbudowanego odtwarzacza YT Music,\n"
-                "lub otwórz YouTube Music w zewnętrznej przeglądarce."
-            )
-            fb_desc.setAlignment(Qt.AlignCenter)
-            fb_desc.setWordWrap(True)
-            fb_layout.addWidget(fb_desc)
-
-            btn_open_ext = QPushButton("Otwórz YouTube Music w przeglądarce")
-            btn_open_ext.setObjectName("PrimaryButton")
-            btn_open_ext.setCursor(Qt.PointingHandCursor)
-            btn_open_ext.clicked.connect(
-                lambda: QDesktopServices.openUrl(QUrl("https://music.youtube.com/library/playlists"))
-            )
-            fb_layout.addWidget(btn_open_ext, alignment=Qt.AlignCenter)
-            layout.addWidget(fallback_card, stretch=1)
-
     def _init_radio_client_panel(self):
-        """Panel CLIENT: informacje o odtwarzanym utworze, synchronizacja z FS."""
+        """Panel CLIENT: kompaktowy status odbiornika (odtwarzacz YT poniżej sterowany przez Pythona)."""
         layout = QVBoxLayout(self.radio_client_panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(8)
 
         card = QFrame()
         card.setObjectName("Card")
-        c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(24, 24, 24, 24)
-        c_layout.setSpacing(18)
+        c_layout = QHBoxLayout(card)
+        c_layout.setContentsMargins(16, 10, 16, 10)
+        c_layout.setSpacing(14)
 
-        icon_lbl = QLabel("📻")
-        icon_lbl.setStyleSheet("font-size: 48px;")
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        c_layout.addWidget(icon_lbl)
-
-        title_lbl = QLabel("Tryb Odbiornika — Słuchasz radia z gry")
-        title_lbl.setObjectName("SectionHeader")
-        title_lbl.setAlignment(Qt.AlignCenter)
-        c_layout.addWidget(title_lbl)
-
-        self.lbl_client_channel = QLabel("Kanał: 1.00 MHz")
+        self.lbl_client_channel = QLabel("📻 Kanał: 1.00 MHz")
         self.lbl_client_channel.setObjectName("RadioClientChannel")
-        self.lbl_client_channel.setAlignment(Qt.AlignCenter)
         c_layout.addWidget(self.lbl_client_channel)
 
-        self.lbl_client_track = QLabel("Oczekiwanie na dane muzyczne z gry...")
+        self.lbl_client_track = QLabel("Oczekiwanie na dane muzyczne z gry (uruchom grę i wsiądź do pojazdu)...")
         self.lbl_client_track.setObjectName("RadioClientTrack")
-        self.lbl_client_track.setAlignment(Qt.AlignCenter)
         self.lbl_client_track.setWordWrap(True)
-        c_layout.addWidget(self.lbl_client_track)
+        c_layout.addWidget(self.lbl_client_track, stretch=1)
 
         self.lbl_client_host = QLabel("Host: —")
         self.lbl_client_host.setObjectName("MutedLabel")
-        self.lbl_client_host.setAlignment(Qt.AlignCenter)
         c_layout.addWidget(self.lbl_client_host)
 
         self.lbl_client_pos = QLabel("Pozycja: 0s")
         self.lbl_client_pos.setObjectName("MutedLabel")
-        self.lbl_client_pos.setAlignment(Qt.AlignCenter)
         c_layout.addWidget(self.lbl_client_pos)
 
-        c_layout.addStretch()
-        layout.addWidget(card, stretch=1)
+        btn_yt_login = QPushButton("🔑 Otwórz YT Music")
+        btn_yt_login.setObjectName("PresetChip")
+        btn_yt_login.setCursor(Qt.PointingHandCursor)
+        btn_yt_login.clicked.connect(
+            lambda: self.radio_engine.slots[0].load_yt_music() if self.radio_engine.slots else None
+        )
+        c_layout.addWidget(btn_yt_login)
+
+        layout.addWidget(card)
 
     # ── Akcje Radio ──
 
@@ -838,12 +830,13 @@ class FFBMainWindow(QMainWindow):
             self._repolish(self.lbl_radio_conn)
 
             # Wyślij też komendę radio_state do Lua przez fs_bridge (nowy protokół)
+            live_url = self.radio_broadcaster.last_url or self.radio_sync_state.url
             if state in (self.radio_broadcaster.STATE_BROADCASTING, self.radio_broadcaster.STATE_WAITING):
                 self.fs_bridge.send_radio_command(
                     "radio_state",
                     channel=self.current_channel,
                     track=track,
-                    url=self.radio_sync_state.url,
+                    url=live_url,
                     pos_ms=round(pos * 1000),
                     playing=playing,
                     isHost=True,
@@ -896,12 +889,22 @@ class FFBMainWindow(QMainWindow):
             self._hide_ad_banner()
             self.ad_guard.resume_at(pos_ms + self.radio_sync_state.ping_offset_ms)
 
-        # Automatyczne odtwarzanie u klienta (jeśli zalogowany do YT)
+        # Aktualizuj status połączenia radia w trybie CLIENT
+        if self.radio_mode == "CLIENT" and hasattr(self, "lbl_radio_conn"):
+            if url:
+                self.lbl_radio_conn.setText(f"● ODBIORNIK AKTYWNY — kanał {channel} MHz (steruje YT)")
+                self.lbl_radio_conn.setObjectName("RadioConnBroadcasting")
+            else:
+                self.lbl_radio_conn.setText(f"● POŁĄCZONO Z GRĄ — oczekiwanie na transmisję hosta ({channel} MHz)")
+                self.lbl_radio_conn.setObjectName("RadioConnWaiting")
+            self._repolish(self.lbl_radio_conn)
+
+        # Automatyczne odtwarzanie u klienta (Python steruje wbudowanym YT Music)
         if url and not is_host and self.radio_mode == "CLIENT" and WEBENGINE_AVAILABLE:
             self._radio_client_sync_playback(url, pos_ms, playing)
 
     def _radio_client_sync_playback(self, url: str, pos_ms: float, playing: bool):
-        """Synchronizuje odtwarzanie YT u klienta z danymi od hosta."""
+        """Synchronizuje odtwarzanie YT u klienta z danymi od hosta (Python steruje playerem)."""
         if not self.radio_engine.slots:
             return
         slot = self.radio_engine.slots[0]
@@ -916,11 +919,10 @@ class FFBMainWindow(QMainWindow):
             return
 
         # Załaduj URL jeśli się zmienił
-        if url != self.radio_sync_state.url or url not in (self.last_synced_url or ""):
+        if url != self.last_synced_url:
             self.last_synced_url = url
-            from PySide6.QtCore import QUrl as _QUrl
-            slot.browser.load(_QUrl(url))
-            # Po załadowaniu seek do pozycji
+            self.last_synced_pos = pos_ms / 1000.0
+            slot.browser.load(QUrl(url))
             def _seek_after_load():
                 offset = int(pos_ms + self.radio_sync_state.ping_offset_ms)
                 js = f"""
@@ -933,7 +935,25 @@ class FFBMainWindow(QMainWindow):
                 }})();
                 """
                 slot.page.runJavaScript(js)
-            QTimer.singleShot(3000, _seek_after_load)
+            QTimer.singleShot(2500, _seek_after_load)
+        else:
+            target_sec = (pos_ms + self.radio_sync_state.ping_offset_ms) / 1000.0
+            js_sync = f"""
+            (function() {{
+                var v = document.querySelector('video');
+                if (v) {{
+                    if (Math.abs(v.currentTime - {target_sec:.2f}) > 1.8) {{
+                        v.currentTime = {target_sec:.2f};
+                    }}
+                    if ({'true' if playing else 'false'}) {{
+                        if (v.paused) v.play().catch(function(){{}});
+                    }} else {{
+                        if (!v.paused) v.pause();
+                    }}
+                }}
+            }})();
+            """
+            slot.page.runJavaScript(js_sync)
 
     def _ad_guard_tick(self):
         """Co 1s sprawdza reklamę w przeglądarce (HOST i CLIENT)."""
@@ -1115,37 +1135,9 @@ class FFBMainWindow(QMainWindow):
                 if music_channel:
                     self.lbl_client_channel.setText(f"Kanał: {music_channel} MHz")
 
-                # Synchronizuj przez przeglądarkę klienta (jeśli dostępna)
-                if music_url.startswith("http"):
-                    client_slot = self.radio_engine.slots[0] if self.radio_engine.slots else None
-                    if client_slot is not None:
-                        if client_slot.browser is None:
-                            client_slot.create_browser()
-
-                        if music_url != self.last_synced_url:
-                            self.last_synced_url = music_url
-                            self.last_synced_pos = music_pos
-                            if client_slot.browser is not None:
-                                client_slot.browser.load(QUrl(music_url))
-                        elif abs(music_pos - self.last_synced_pos) >= 1.0:
-                            self.last_synced_pos = music_pos
-                            js_sync = f"""
-                            (function() {{
-                                var v = document.querySelector('video');
-                                if (v) {{
-                                    if (Math.abs(v.currentTime - {music_pos:.2f}) > 1.5) {{
-                                        v.currentTime = {music_pos:.2f};
-                                    }}
-                                    if ({'true' if music_playing else 'false'}) {{
-                                        if (v.paused) v.play();
-                                    }} else {{
-                                        if (!v.paused) v.pause();
-                                    }}
-                                }}
-                            }})();
-                            """
-                            if client_slot.page is not None:
-                                client_slot.page.runJavaScript(js_sync)
+                # Synchronizuj przez widoczną przeglądarkę klienta (Python steruje YT)
+                if music_url.startswith("http") and WEBENGINE_AVAILABLE:
+                    self._radio_client_sync_playback(music_url, music_pos * 1000.0, music_playing)
         else:
             if self._last_conn_state != (False, None):
                 self._last_conn_state = (False, None)
