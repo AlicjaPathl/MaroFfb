@@ -346,6 +346,10 @@ function MaroFFB.readAppChannelCommand()
                     MaroFFB.currentChannel = channel
                     MaroFFB.isHost = isHost
 
+                    -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
+                    MaroFFB.onChannelSyncReceived(channel, track, url, pos, playing, sender)
+
+                    -- Rozgłoś do klientów przez FS event
                     if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
                         MaroMusicSyncEvent.sendEvent(channel, track, url, pos, playing, sender)
                     end
@@ -498,7 +502,11 @@ function MaroFFB.readAppRadioCommand()
                         MaroFFB.currentChannel = channel
                         MaroFFB.isHost = isHost
 
-                        if isHost and MaroMusicSyncEvent ~= nil then
+                        -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
+                        MaroFFB.onChannelSyncReceived(channel, track, url, pos / 1000.0, playing, sender)
+
+                        -- Rozgłoś do klientów przez FS event (sieć multiplayer)
+                        if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
                             MaroMusicSyncEvent.sendEvent(channel, track, url, pos / 1000.0, playing, sender)
                         end
                     end
