@@ -1,4 +1,4 @@
-a #!/usr/bin/env python3
+ #!/usr/bin/env python3
 import sys
 import os
 import json
@@ -378,6 +378,44 @@ class FFBMainWindow(QMainWindow):
 
         bd_layout.addStretch()
         c_layout.addWidget(breakdown_card)
+
+        # Szybka regulacja centrowania kierownicy i nawierzchni na głównym ekranie
+        quick_ffb_card = QFrame()
+        quick_ffb_card.setObjectName("TelemetryCard")
+        qf_layout = QHBoxLayout(quick_ffb_card)
+        qf_layout.setContentsMargins(14, 10, 14, 10)
+        qf_layout.setSpacing(14)
+
+        lbl_fs_center = QLabel("Siła centrowania kierownicy:")
+        lbl_fs_center.setObjectName("MutedLabel")
+        qf_layout.addWidget(lbl_fs_center)
+
+        self.slider_fs_centering = QSlider(Qt.Horizontal)
+        self.slider_fs_centering.setRange(0, 200)
+        self.slider_fs_centering.setValue(100)
+        self.slider_fs_centering.setMinimumWidth(140)
+        self.slider_fs_centering.valueChanged.connect(self._on_centering_gain_changed)
+        qf_layout.addWidget(self.slider_fs_centering, stretch=1)
+
+        self.lbl_fs_centering_badge = QLabel("100 %")
+        self.lbl_fs_centering_badge.setObjectName("ValueBadge")
+        self.lbl_fs_centering_badge.setFixedWidth(72)
+        self.lbl_fs_centering_badge.setAlignment(Qt.AlignCenter)
+        qf_layout.addWidget(self.lbl_fs_centering_badge)
+
+        lbl_fs_terr = QLabel("Nawierzchnia:")
+        lbl_fs_terr.setObjectName("MutedLabel")
+        qf_layout.addWidget(lbl_fs_terr)
+
+        self.combo_fs_terrain = QComboBox()
+        self.combo_fs_terrain.addItem("Asfalt / Autostrada", "asphalt")
+        self.combo_fs_terrain.addItem("Trawa / Łąka", "grass")
+        self.combo_fs_terrain.addItem("Szuter / Żwir", "gravel")
+        self.combo_fs_terrain.addItem("Zaorane pole", "field")
+        self.combo_fs_terrain.currentIndexChanged.connect(self._on_fs_terrain_changed)
+        qf_layout.addWidget(self.combo_fs_terrain)
+
+        c_layout.addWidget(quick_ffb_card)
 
         opt_box = QFrame()
         opt_box.setObjectName("TelemetryCard")
@@ -1155,10 +1193,10 @@ class FFBMainWindow(QMainWindow):
 
         grid.addWidget(QLabel("Moduł nawierzchni:"), 0, 0)
         self.combo_terrain_module = QComboBox()
-        self.combo_terrain_module.addItem("Zaorane pole (field.py)", "field")
-        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
         self.combo_terrain_module.addItem("Gładki asfalt (asphalt.py)", "asphalt")
+        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
         self.combo_terrain_module.addItem("Szuter / Żwir (gravel.py)", "gravel")
+        self.combo_terrain_module.addItem("Zaorane pole (field.py)", "field")
         self.combo_terrain_module.currentIndexChanged.connect(self.on_terrain_module_changed)
         grid.addWidget(self.combo_terrain_module, 0, 1)
 
@@ -1240,6 +1278,27 @@ class FFBMainWindow(QMainWindow):
         key = self.combo_terrain_module.currentData()
         self.physics_engine.set_terrain(key)
         self.val_hud_class.setText(self.physics_engine.active_terrain.__class__.__name__)
+        if hasattr(self, "combo_fs_terrain"):
+            self.combo_fs_terrain.blockSignals(True)
+            for idx in range(self.combo_fs_terrain.count()):
+                if self.combo_fs_terrain.itemData(idx) == key:
+                    self.combo_fs_terrain.setCurrentIndex(idx)
+                    break
+            self.combo_fs_terrain.blockSignals(False)
+
+    def _on_fs_terrain_changed(self):
+        key = self.combo_fs_terrain.currentData()
+        self.physics_engine.set_terrain(key)
+        if hasattr(self, "val_hud_class"):
+            self.val_hud_class.setText(self.physics_engine.active_terrain.__class__.__name__)
+        if hasattr(self, "combo_terrain_module"):
+            self.combo_terrain_module.blockSignals(True)
+            for idx in range(self.combo_terrain_module.count()):
+                if self.combo_terrain_module.itemData(idx) == key:
+                    self.combo_terrain_module.setCurrentIndex(idx)
+                    break
+            self.combo_terrain_module.blockSignals(False)
+        self.append_log(f"Zmieniono profil nawierzchni FFB na: {self.combo_fs_terrain.currentText()}.")
 
     def on_preset_selected(self, index):
         if index < 0 or index >= len(self.presets_data):
@@ -1453,8 +1512,8 @@ class FFBMainWindow(QMainWindow):
         grid.addWidget(self.slider_vibe, 2, 1)
         grid.addWidget(self.lbl_vibe_badge, 2, 2)
 
-        # Samocentrowanie i opór skrętu
-        grid.addWidget(QLabel("Samocentrowanie / Opór skrętu:"), 3, 0)
+        # Siła centrowania kierownicy
+        grid.addWidget(QLabel("Siła centrowania kierownicy:"), 3, 0)
         self.slider_centering = QSlider(Qt.Horizontal)
         self.slider_centering.setRange(0, 200)
         self.slider_centering.setValue(100)
@@ -1514,6 +1573,16 @@ class FFBMainWindow(QMainWindow):
     def _on_centering_gain_changed(self, value: int):
         self.physics_engine.centering_gain = value / 100.0
         self.lbl_centering_badge.setText(f"{value} %")
+        if hasattr(self, "slider_centering") and self.slider_centering.value() != value:
+            self.slider_centering.blockSignals(True)
+            self.slider_centering.setValue(value)
+            self.slider_centering.blockSignals(False)
+        if hasattr(self, "slider_fs_centering"):
+            if self.slider_fs_centering.value() != value:
+                self.slider_fs_centering.blockSignals(True)
+                self.slider_fs_centering.setValue(value)
+                self.slider_fs_centering.blockSignals(False)
+            self.lbl_fs_centering_badge.setText(f"{value} %")
         self.device_manager.set_autocenter(min(100, int(value * 0.5)))
 
     def _on_damper_gain_changed(self, value: int):

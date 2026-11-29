@@ -23,7 +23,7 @@ class FFBPhysicsEngine:
             "asphalt": AsphaltTerrain(),
             "gravel": GravelTerrain(),
         }
-        self.active_terrain: BaseTerrain = self.terrains["field"]
+        self.active_terrain: BaseTerrain = self.terrains["asphalt"]
         self.sim_step = 0.0
 
         # Parametry skalowania użytkownika (0.0 - 2.0)
@@ -125,26 +125,30 @@ class FFBPhysicsEngine:
         # 3. Drgania silnika diesla (RPM + obciążenie na niskim biegu)
         engine_vibe = 0.0
         if rpm > 420:
-            idle_scale = 0.42 if speed <= 0.2 else 1.0
+            idle_scale = 0.35 if speed <= 0.2 else 0.55
             gear_load = 1.25 if (0 < gear <= 4 and speed > 0.5) else 1.0
             freq = rpm / 240.0
             fundamental = math.sin(self.sim_step * freq)
-            harmonic = 0.35 * math.sin(self.sim_step * freq * 2.0)
-            engine_vibe = (fundamental + harmonic) * 720.0 * idle_scale * gear_load * self.engine_vibration_gain
+            harmonic = 0.30 * math.sin(self.sim_step * freq * 2.0)
+            engine_vibe = (fundamental + harmonic) * 420.0 * idle_scale * gear_load * self.engine_vibration_gain
 
         # 4. Samocentrowanie i dociążenie osi (zależne od prędkości, masy i hamowania)
-        speed_norm = min(1.6, speed / 45.0)
-        mass_norm = min(2.8, math.sqrt(mass / 3.0))
-        brake_load = max(0.75, min(1.45, 1.0 - (accel / 40.0)))
-        # Lekka utrata centrowania przy dużym poślizgu przedniej osi
+        # Martwa strefa w centrum (0.025) zapobiega drganiom/lataniu kierownicy na wprost
+        speed_norm = min(1.2, speed / 50.0)
+        mass_norm = min(1.8, max(0.7, math.sqrt(mass / 4.0)))
+        brake_load = max(0.75, min(1.35, 1.0 - (accel / 45.0)))
         grip_factor = max(0.35, 1.0 - slip * 0.65)
-        centering = -steer * speed_norm * 5800.0 * self.centering_gain * mass_norm * brake_load * grip_factor
+        if abs(steer) < 0.025:
+            effective_steer = 0.0
+        else:
+            effective_steer = math.copysign(abs(steer) - 0.025, steer)
+        centering = -effective_steer * speed_norm * 3200.0 * self.centering_gain * mass_norm * brake_load * grip_factor
 
         # 5. Tłumienie lepkościowe (damper) i opór statyczny opon na postoju
         static_scrub = 0.0
         if speed < 2.0 and abs(steer_vel) > 0.02:
-            static_scrub = -math.copysign(min(3200.0, abs(steer_vel) * 1400.0 * mass_norm), steer_vel)
-        viscous_damper = -max(-4500.0, min(4500.0, steer_vel * 950.0 * mass_norm))
+            static_scrub = -math.copysign(min(2800.0, abs(steer_vel) * 1200.0 * mass_norm), steer_vel)
+        viscous_damper = -max(-5000.0, min(5000.0, steer_vel * (1100.0 + speed * 25.0) * mass_norm))
         damper_force = (static_scrub + viscous_damper) * self.damper_gain
 
         # 6. Impuls zmiany biegu
