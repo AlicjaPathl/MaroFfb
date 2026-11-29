@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+a #!/usr/bin/env python3
 import sys
 import os
 import json
@@ -52,6 +52,8 @@ from osEngine import get_device_manager, FSBridge
 from ffbEngine.engine import FFBPhysicsEngine
 from radioEngine.engine import RadioEngine
 from radioEngine.broadcaster import RadioBroadcaster
+from radioEngine.sync import RadioSyncState
+from radioEngine.ad_guard import AdGuard
 from connectEngine.discovery import GameDiscovery, GameEntry, GamePlatform
 from connectEngine.installer import ModInstaller, InstallStatus
 from connectEngine.protocol import MaroProtocol
@@ -68,6 +70,12 @@ class FFBMainWindow(QMainWindow):
         # Radio Engine
         self.radio_engine = RadioEngine(parent=self)
         self.radio_broadcaster = RadioBroadcaster(self.fs_bridge)
+
+        # MaroRadio — synchronizacja P2P przez FS22 Lua
+        self.radio_sync_state = RadioSyncState()
+        self.ad_guard = AdGuard(udp_server=None, state=self.radio_sync_state)  # page ustawi się po init_ui
+        # Banner reklamowy — widoczny/ukryty przez GUI
+        self._ad_banner_visible = False
 
         # Connect Engine — wykrywanie gier i instalacja modów
         self.game_discovery = GameDiscovery()
@@ -99,6 +107,16 @@ class FFBMainWindow(QMainWindow):
         self.host_broadcast_timer.setInterval(1000)
         self.host_broadcast_timer.timeout.connect(self._radio_broadcast_tick)
 
+        # Timer do odpytywania stanu radia z Lua (co 1s)
+        self.radio_state_timer = QTimer(self)
+        self.radio_state_timer.setInterval(1000)
+        self.radio_state_timer.timeout.connect(self._radio_poll_state)
+
+        # Timer detekcji reklam w przeglądarce (co 1s)
+        self.ad_guard_timer = QTimer(self)
+        self.ad_guard_timer.setInterval(1000)
+        self.ad_guard_timer.timeout.connect(self._ad_guard_tick)
+
         self.init_ui()
         self.load_stylesheet()
         self._load_user_profile()
@@ -109,6 +127,16 @@ class FFBMainWindow(QMainWindow):
 
         self.telemetry_timer.start()
         self.host_broadcast_timer.start()
+        self.radio_state_timer.start()
+        self.ad_guard_timer.start()
+
+        # Podepnij AdGuard do przeglądarki pierwszego slotu (jeśli WebEngine dostępny)
+        if WEBENGINE_AVAILABLE and self.radio_engine.slots:
+            first_slot = self.radio_engine.slots[0]
+            if first_slot.page is not None:
+                self.ad_guard.set_page(first_slot.page)
+            self.ad_guard.on_track_change = self._on_radio_track_change
+            self.ad_guard.on_ad_event = self._on_ad_event
 
     @staticmethod
     def _repolish(widget):
@@ -755,9 +783,162 @@ class FFBMainWindow(QMainWindow):
                 self.lbl_radio_conn.setObjectName("RadioConnWaiting")
             self._repolish(self.lbl_radio_conn)
 
+            # Wyślij też komendę radio_state do Lua przez fs_bridge (nowy protokół)
+            if state in (self.radio_broadcaster.STATE_BROADCASTING, self.radio_broadcaster.STATE_WAITING):
+                self.fs_bridge.send_radio_command(
+                    "radio_state",
+                    channel=self.current_channel,
+                    track=track,
+                    url=self.radio_sync_state.url,
+                    pos_ms=round(pos * 1000),
+                    playing=playing,
+                    isHost=True,
+                )
+
         self.radio_broadcaster.broadcast_tick(
             active_slot, self.current_channel, on_status=_on_status
         )
+
+    def _radio_poll_state(self):
+        """Co 1s odczytuje stan radia z Lua (klient) i aktualizuje GUI + AdGuard."""
+        state = self.fs_bridge.poll_radio_state()
+        if state is None:
+            return
+
+        pkt_type = state.get("type", "")
+        if pkt_type != "radio_sync":
+            return
+
+        channel = str(state.get("channel", "1.00"))
+        track = str(state.get("track", ""))
+        url = str(state.get("url", ""))
+        pos_ms = float(state.get("pos_ms", 0.0))
+        playing = bool(state.get("playing", False))
+        host_name = str(state.get("host", ""))
+        is_host = bool(state.get("isHost", False))
+        is_ad = bool(state.get("ad", False))
+        ad_by = str(state.get("adBy", ""))
+        ad_rem_ms = float(state.get("adRemainingMs", 0.0))
+
+        # Aktualizuj stan synchronizacji
+        self.radio_sync_state.update_from_sync(url, track, pos_ms, playing, host_name, channel)
+        self.radio_sync_state.host_name = host_name
+
+        # Aktualizuj UI panelu klienta
+        if hasattr(self, "lbl_client_track"):
+            if track:
+                self.lbl_client_track.setText(f"♪ {track}")
+            if host_name:
+                self.lbl_client_host.setText(f"Host: {host_name}")
+            pos_s = int(pos_ms / 1000)
+            self.lbl_client_pos.setText(f"Pozycja: {pos_s}s | Ping offset: {self.radio_sync_state.ping_offset_ms:.0f} ms")
+            self.lbl_client_channel.setText(f"Kanał: {channel} MHz")
+
+        # Reklama
+        if is_ad and not self._ad_banner_visible:
+            self._show_ad_banner(ad_by, ad_rem_ms)
+        elif not is_ad and self._ad_banner_visible:
+            self._hide_ad_banner()
+
+        # Automatyczne odtwarzanie u klienta (jeśli zalogowany do YT)
+        if url and not is_host and self.radio_mode == "CLIENT" and WEBENGINE_AVAILABLE:
+            self._radio_client_sync_playback(url, pos_ms, playing)
+
+    def _radio_client_sync_playback(self, url: str, pos_ms: float, playing: bool):
+        """Synchronizuje odtwarzanie YT u klienta z danymi od hosta."""
+        if not self.radio_engine.slots:
+            return
+        slot = self.radio_engine.slots[0]
+        if slot.browser is None:
+            slot.create_browser()
+            if slot.browser is not None and hasattr(self, "radio_browser_layout"):
+                self.radio_browser_layout.addWidget(slot.browser)
+            if slot.page is not None:
+                self.ad_guard.set_page(slot.page)
+
+        if slot.page is None:
+            return
+
+        # Załaduj URL jeśli się zmienił
+        if url != self.radio_sync_state.url or url not in (self.last_synced_url or ""):
+            self.last_synced_url = url
+            from PySide6.QtCore import QUrl as _QUrl
+            slot.browser.load(_QUrl(url))
+            # Po załadowaniu seek do pozycji
+            def _seek_after_load():
+                offset = int(pos_ms + self.radio_sync_state.ping_offset_ms)
+                js = f"""
+                (function() {{
+                    var v = document.querySelector('video');
+                    if (v) {{
+                        v.currentTime = {offset/1000.0:.3f};
+                        {"v.play().catch(function(){});" if playing else "v.pause();"}
+                    }}
+                }})();
+                """
+                slot.page.runJavaScript(js)
+            QTimer.singleShot(3000, _seek_after_load)
+
+    def _ad_guard_tick(self):
+        """Co 1s sprawdza reklamę w przeglądarce (tylko HOST)."""
+        if self.radio_mode == "HOST":
+            self.ad_guard.set_host(True)
+            self.ad_guard.tick()
+
+    def _on_radio_track_change(self, title: str, url: str, pos_ms: float, playing: bool):
+        """Callback AdGuard — zmiana tytułu/URL."""
+        self.radio_sync_state.url = url
+        self.radio_sync_state.track_name = title
+        if hasattr(self, "lbl_radio_track"):
+            sym = "▶" if playing else "⏸"
+            self.lbl_radio_track.setText(f"{sym} {title}")
+
+    def _on_ad_event(self, event: str, duration_ms: float):
+        """Callback AdGuard — start/koniec reklamy."""
+        if event == "start":
+            # Wyślij do Lua przez plik
+            self.fs_bridge.send_radio_command(
+                "ad_start",
+                channel=self.current_channel,
+                duration_ms=duration_ms,
+            )
+            self._show_ad_banner("Ty", duration_ms)
+            self.append_log(f"⚠️ Reklama wykryta! Powiadamianie graczy ({duration_ms/1000:.0f}s).")
+        elif event == "end":
+            # Wyślij RESUME z aktualną pozycją muzyki
+            current_pos = self.radio_sync_state.get_current_pos_ms()
+            self.fs_bridge.send_radio_command(
+                "ad_resume",
+                channel=self.current_channel,
+                pos_ms=current_pos,
+            )
+            self._hide_ad_banner()
+            self.append_log("✅ Reklama zakończona. Wysłano RESUME do wszystkich graczy.")
+
+    def _show_ad_banner(self, by: str, duration_ms: float):
+        """Pokazuje banner o reklamie w zakładce Radio."""
+        self._ad_banner_visible = True
+        dur_s = int(duration_ms / 1000)
+        if hasattr(self, "lbl_radio_conn"):
+            self.lbl_radio_conn.setText(
+                f"⚠️ REKLAMA u gracza '{by}' ({dur_s}s) — wszyscy pauzy..."
+            )
+            self.lbl_radio_conn.setObjectName("RadioConnError")
+            self._repolish(self.lbl_radio_conn)
+        self.append_log(f"📢 Reklama: gracz '{by}' ma reklamę ({dur_s}s). Muzyka wstrzymana.")
+
+    def _hide_ad_banner(self):
+        """Chowa banner reklamowy."""
+        self._ad_banner_visible = False
+        active = self.radio_engine.get_active_slot()
+        if hasattr(self, "lbl_radio_conn"):
+            if active:
+                self.lbl_radio_conn.setText(f"● NADAWANIE AKTYWNE — kanał {self.current_channel} MHz")
+                self.lbl_radio_conn.setObjectName("RadioConnBroadcasting")
+            else:
+                self.lbl_radio_conn.setText("● GOTOWY")
+                self.lbl_radio_conn.setObjectName("RadioConnLabel")
+            self._repolish(self.lbl_radio_conn)
 
     def toggle_autoffb(self):
         self.autoffb_enabled = not self.autoffb_enabled

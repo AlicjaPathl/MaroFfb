@@ -23,6 +23,16 @@ MaroFFB.channelHostName = ""
 MaroFFB.channelLastUpdate = 0
 MaroFFB.lastCmdTimestamp = 0
 
+-- Radio telemetria odwrotna (do GUI klienta przez plik)
+MaroFFB.lastRadioReportTime = 0
+MaroFFB.radioReportInterval = 1000  -- co 1000 ms (1s)
+
+-- Stan reklamy
+MaroFFB.adActive = false
+MaroFFB.adByPlayer = ""
+MaroFFB.adDurationMs = 0
+MaroFFB.adStartTime = 0
+
 -- Audio handle for in-game radio playback
 MaroFFB.streamSampleId = nil
 MaroFFB.currentPlayedUrl = ""
@@ -343,6 +353,159 @@ function MaroFFB.readAppChannelCommand()
 end
 
 -- ==========================================
+-- AD EVENT HANDLER (MaroAdEvent callback)
+-- ==========================================
+function MaroFFB.onAdEvent(eventType, channel, byPlayer, durationMs, resumePosMs)
+    if channel ~= MaroFFB.currentChannel then
+        return
+    end
+
+    if eventType == 1 then  -- TYPE_PAUSE
+        MaroFFB.adActive = true
+        MaroFFB.adByPlayer = byPlayer or "?"
+        MaroFFB.adDurationMs = durationMs or 30000
+        MaroFFB.adStartTime = g_time or 0
+        MaroFFB.channelIsPlaying = false
+
+        -- Zatrzymaj lokalny stream audio
+        if MaroFFB.streamSampleId ~= nil and stopStreamedSample ~= nil then
+            stopStreamedSample(MaroFFB.streamSampleId)
+        end
+
+        -- Zapisz info do pliku radio_state dla GUI klienta
+        MaroFFB.writeRadioState()
+
+    elseif eventType == 2 then  -- TYPE_RESUME
+        MaroFFB.adActive = false
+        MaroFFB.channelPosSec = (resumePosMs or 0) / 1000.0
+        MaroFFB.channelLastUpdate = g_time or 0
+        MaroFFB.channelIsPlaying = true
+
+        -- Wznów audio
+        MaroFFB.updateInGameAudio()
+
+        -- Zapisz info dla GUI
+        MaroFFB.writeRadioState()
+    end
+end
+
+-- ==========================================
+-- RADIO STATE REPORTER (do GUI klienta, co 1s)
+-- ==========================================
+function MaroFFB.writeRadioState()
+    local currentTrackPos = MaroFFB.channelPosSec
+    if MaroFFB.channelIsPlaying and MaroFFB.channelLastUpdate > 0 and g_time ~= nil then
+        currentTrackPos = currentTrackPos + ((g_time - MaroFFB.channelLastUpdate) / 1000.0)
+    end
+
+    local adInfo = ""
+    if MaroFFB.adActive then
+        local elapsed = ((g_time or 0) - MaroFFB.adStartTime)
+        local remaining = math.max(0, MaroFFB.adDurationMs - elapsed)
+        adInfo = string.format(
+            ', "ad": true, "adBy": "%s", "adRemainingMs": %.0f',
+            MaroFFB.escapeJson(MaroFFB.adByPlayer),
+            remaining
+        )
+    else
+        adInfo = ', "ad": false'
+    end
+
+    local jsonStr = string.format(
+        '{"type": "radio_sync", "channel": "%s", "track": "%s", "url": "%s", "pos_ms": %.0f, "playing": %s, "host": "%s", "isHost": %s, "gtime": %d%s}',
+        MaroFFB.escapeJson(MaroFFB.currentChannel),
+        MaroFFB.escapeJson(MaroFFB.channelTrack),
+        MaroFFB.escapeJson(MaroFFB.channelStreamUrl),
+        currentTrackPos * 1000.0,
+        tostring(MaroFFB.channelIsPlaying),
+        MaroFFB.escapeJson(MaroFFB.channelHostName),
+        tostring(MaroFFB.isHost),
+        (g_time or 0),
+        adInfo
+    )
+
+    local paths = {}
+    if getUserProfileAppPath ~= nil then
+        table.insert(paths, getUserProfileAppPath() .. "modSettings/maroffb_radio_state.json")
+    end
+    table.insert(paths, "Z:/dev/shm/maroffb_radio_state.json")
+
+    for _, p in ipairs(paths) do
+        local parent = p:match("^(.+)[/\\][^/\\]+$")
+        if parent ~= nil and createFolder ~= nil then
+            createFolder(parent)
+        end
+        local f = io.open(p, "w")
+        if f ~= nil then
+            f:write(jsonStr)
+            f:close()
+            break
+        end
+    end
+end
+
+function MaroFFB.readAppRadioCommand()
+    local cmdPaths = {}
+    if getUserProfileAppPath ~= nil then
+        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_radio_cmd.json")
+    end
+    table.insert(cmdPaths, "Z:/dev/shm/maroffb_radio_cmd.json")
+
+    for _, p in ipairs(cmdPaths) do
+        local f = io.open(p, "r")
+        if f ~= nil then
+            local content = f:read("*all")
+            f:close()
+            MaroFFB.removeFileSafe(p)
+
+            if content ~= nil and content ~= "" then
+                local cmdType = content:match('"cmd"%s*:%s*"([^"]*)"') or ""
+
+                if cmdType == "ad_start" then
+                    -- GUI klienta wykrył reklamę
+                    local duration = tonumber(content:match('"duration_ms"%s*:%s*([%d%.]+)')) or 30000
+                    local channel = content:match('"channel"%s*:%s*"([^"]*)"') or MaroFFB.currentChannel
+                    local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Gracz"
+                    if MaroAdEvent ~= nil then
+                        MaroAdEvent.sendPause(channel, sender, duration)
+                    end
+
+                elseif cmdType == "ad_resume" then
+                    -- GUI hosta wysyła RESUME po reklamie
+                    local resumePos = tonumber(content:match('"pos_ms"%s*:%s*([%d%.]+)')) or 0
+                    local channel = content:match('"channel"%s*:%s*"([^"]*)"') or MaroFFB.currentChannel
+                    if MaroAdEvent ~= nil then
+                        MaroAdEvent.sendResume(channel, resumePos)
+                    end
+
+                elseif cmdType == "radio_state" then
+                    -- Host GUI aktualizuje stan muzyki
+                    local ts = tonumber(content:match('"timestamp"%s*:%s*([%d%.]+)')) or 0
+                    if ts == 0 or ts > MaroFFB.lastCmdTimestamp then
+                        if ts > 0 then MaroFFB.lastCmdTimestamp = ts end
+                        local channel = content:match('"channel"%s*:%s*"([^"]*)"') or "1.00"
+                        local track = content:match('"track"%s*:%s*"([^"]*)"') or ""
+                        local url = content:match('"url"%s*:%s*"([^"]*)"') or ""
+                        local pos = tonumber(content:match('"pos_ms"%s*:%s*([%d%.]+)')) or 0
+                        local playing = content:find('"playing"%s*:%s*true') ~= nil
+                        local isHost = content:find('"isHost"%s*:%s*true') ~= nil
+                        local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Host"
+
+                        MaroFFB.currentChannel = channel
+                        MaroFFB.isHost = isHost
+
+                        if isHost and MaroMusicSyncEvent ~= nil then
+                            MaroMusicSyncEvent.sendEvent(channel, track, url, pos / 1000.0, playing, sender)
+                        end
+                    end
+                end
+                break
+            end
+        end
+    end
+end
+
+-- ==========================================
 -- UPDATE: TELEMETRY STREAMING (~1 ms Latency)
 -- ==========================================
 function MaroFFB:onUpdate(dt)
@@ -351,8 +514,14 @@ function MaroFFB:onUpdate(dt)
         if currentTime - MaroFFB.lastTelemetryTime >= 20 then
             MaroFFB.lastTelemetryTime = currentTime
             MaroFFB.readAppChannelCommand()
+            MaroFFB.readAppRadioCommand()
             if MaroFFBSettings == nil or MaroFFBSettings.data.telemetryEnabled then
                 MaroFFB.exportTelemetry(self)
+            end
+            -- Co 1s wysyłaj stan radia do GUI klienta
+            if currentTime - MaroFFB.lastRadioReportTime >= MaroFFB.radioReportInterval then
+                MaroFFB.lastRadioReportTime = currentTime
+                MaroFFB.writeRadioState()
             end
         end
     end

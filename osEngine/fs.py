@@ -227,3 +227,61 @@ class FSBridge:
             except Exception:
                 pass
             self.udp_sock = None
+
+    # ─── MaroRadio — komendy radiowe do Lua ──────────────────────────────────────
+
+    def _get_radio_cmd_paths(self) -> list:
+        paths = []
+        if os.path.isdir("/dev/shm"):
+            paths.append("/dev/shm/maroffb_radio_cmd.json")
+        for _, base_dir in self._candidate_fs_dirs():
+            paths.append(os.path.join(base_dir, "modSettings", "maroffb_radio_cmd.json"))
+        return paths
+
+    def _get_radio_state_paths(self) -> list:
+        paths = []
+        if os.path.isdir("/dev/shm"):
+            paths.append("/dev/shm/maroffb_radio_state.json")
+        for _, base_dir in self._candidate_fs_dirs():
+            paths.append(os.path.join(base_dir, "modSettings", "maroffb_radio_state.json"))
+        return paths
+
+    def send_radio_command(self, cmd: str, **kwargs):
+        """
+        Wysyła komendę radiową do Lua moda przez plik JSON.
+
+        cmd może być: 'radio_state', 'ad_start', 'ad_resume'
+        """
+        payload = {"cmd": cmd, "timestamp": time.time(), **kwargs}
+        json_str = json.dumps(payload, ensure_ascii=False)
+
+        for p in self._get_radio_cmd_paths():
+            try:
+                parent = os.path.dirname(p)
+                if not p.startswith("/dev/shm") and not os.path.isdir(os.path.dirname(parent)):
+                    continue
+                os.makedirs(parent, exist_ok=True)
+                tmp = p + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(json_str)
+                os.replace(tmp, p)
+                break
+            except Exception:
+                pass
+
+    def poll_radio_state(self) -> Optional[Dict[str, Any]]:
+        """
+        Czyta ostatni stan radia wysłany przez Lua (co 1s).
+        Zwraca dict lub None jeśli brak danych.
+        """
+        now = time.time()
+        for p in self._get_radio_state_paths():
+            if os.path.exists(p):
+                try:
+                    mtime = os.path.getmtime(p)
+                    if now - mtime < 3.0:
+                        with open(p, "r", encoding="utf-8") as f:
+                            return json.loads(f.read().strip())
+                except Exception:
+                    pass
+        return None
