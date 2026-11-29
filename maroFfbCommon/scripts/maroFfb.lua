@@ -22,6 +22,8 @@ MaroFFB.channelIsPlaying = false
 MaroFFB.channelHostName = ""
 MaroFFB.channelLastUpdate = 0
 MaroFFB.lastCmdTimestamp = 0
+MaroFFB.lastRadioCmdTimestamp = 0
+MaroFFB.lastCmdReadTime = 0
 
 -- Radio telemetria odwrotna (do GUI klienta przez plik)
 MaroFFB.lastRadioReportTime = 0
@@ -489,8 +491,8 @@ function MaroFFB.readAppRadioCommand()
                 elseif cmdType == "radio_state" then
                     -- Host GUI aktualizuje stan muzyki
                     local ts = tonumber(content:match('"timestamp"%s*:%s*([%d%.]+)')) or 0
-                    if ts == 0 or ts > MaroFFB.lastCmdTimestamp then
-                        if ts > 0 then MaroFFB.lastCmdTimestamp = ts end
+                    if ts == 0 or ts > MaroFFB.lastRadioCmdTimestamp then
+                        if ts > 0 then MaroFFB.lastRadioCmdTimestamp = ts end
                         local channel = content:match('"channel"%s*:%s*"([^"]*)"') or "1.00"
                         local track = content:match('"track"%s*:%s*"([^"]*)"') or ""
                         local url = content:match('"url"%s*:%s*"([^"]*)"') or ""
@@ -638,9 +640,12 @@ function MaroFFB:onUpdate(dt)
         local currentTime = g_time or 0
         if currentTime - MaroFFB.lastTelemetryTime >= 20 then
             MaroFFB.lastTelemetryTime = currentTime
-            MaroFFB.readAppChannelCommand()
-            MaroFFB.readAppRadioCommand()
-            MaroFFB.readAppChatCommand()
+            if currentTime - MaroFFB.lastCmdReadTime >= 250 then
+                MaroFFB.lastCmdReadTime = currentTime
+                MaroFFB.readAppChannelCommand()
+                MaroFFB.readAppRadioCommand()
+                MaroFFB.readAppChatCommand()
+            end
             if MaroFFBSettings == nil or MaroFFBSettings.data.telemetryEnabled then
                 MaroFFB.exportTelemetry(self)
             end
@@ -746,6 +751,21 @@ end
 -- ==========================================
 -- DRAW: HUD IN BOTTOM RIGHT CORNER & QUICK INFO
 -- ==========================================
+function MaroFFB.getTrackDisplay(maxLen)
+    if MaroFFB.adActive then
+        return "[REKLAMA - WYCISZONO]"
+    end
+    if MaroFFB.channelTrack == nil or MaroFFB.channelTrack == "" then
+        return "Brak audycji"
+    end
+    local track = MaroFFB.channelTrack
+    if maxLen ~= nil and string.len(track) > maxLen then
+        track = string.sub(track, 1, maxLen - 3) .. "..."
+    end
+    local prefix = MaroFFB.channelIsPlaying and "> " or "|| "
+    return prefix .. track
+end
+
 function MaroFFB:onDraw(dt)
     if not self.isClient or g_currentMission == nil then
         return
@@ -766,7 +786,7 @@ function MaroFFB:onDraw(dt)
         local gearY = 0.260
         local radioY = 0.286
 
-        local trackDisplay = MaroFFB.channelTrack ~= "" and MaroFFB.channelTrack or "Brak audycji"
+        local trackDisplay = MaroFFB.getTrackDisplay(52)
         local radioText = string.format("[RADIO %s MHz] %s", MaroFFB.currentChannel, trackDisplay)
         if MaroFFB.isHost then
             radioText = radioText .. " (NADAJESZ)"
@@ -796,10 +816,10 @@ function MaroFFB:onDraw(dt)
 end
 
 function MaroFFB.drawSettingsMenu()
-    local x = 0.33
-    local y = 0.30
-    local w = 0.36
-    local h = 0.40
+    local x = 0.31
+    local y = 0.27
+    local w = 0.40
+    local h = 0.45
 
     drawFilledRect(x, y, w, h, 0.07, 0.09, 0.13, 0.93)
 
@@ -817,9 +837,25 @@ function MaroFFB.drawSettingsMenu()
     renderText(x + 0.02, lineY, 0.017, "3. Automatyk D/N/R: Bieg 1 = D, Bieg 2 = N, Bieg 3 = R")
     lineY = lineY - 0.032
     renderText(x + 0.02, lineY, 0.017, string.format("4. Kanał Radia FS: %s MHz (%s)", MaroFFB.currentChannel, MaroFFB.isHost and "HOST NADAJNIK" or "ODBIORNIK"))
-    lineY = lineY - 0.032
+    lineY = lineY - 0.030
+    local trackDisplay = MaroFFB.getTrackDisplay(44)
+    if MaroFFB.channelTrack ~= "" and not MaroFFB.adActive then
+        setTextColor(0.29, 0.87, 0.50, 1.0)
+    elseif MaroFFB.adActive then
+        setTextColor(0.98, 0.75, 0.14, 1.0)
+    else
+        setTextColor(0.58, 0.64, 0.72, 1.0)
+    end
+    renderText(x + 0.035, lineY, 0.016, string.format("Teraz gra: %s", trackDisplay))
+    if MaroFFB.channelHostName ~= "" and not MaroFFB.isHost then
+        lineY = lineY - 0.026
+        setTextColor(0.75, 0.80, 0.86, 1.0)
+        renderText(x + 0.035, lineY, 0.015, string.format("Nadawca: %s", MaroFFB.channelHostName))
+    end
+    setTextColor(1, 1, 1, 1)
+    lineY = lineY - 0.036
     renderText(x + 0.02, lineY, 0.017, "5. Pełne ustawienia moda: ESC -> Ustawienia -> MaroFFB")
-    lineY = lineY - 0.050
+    lineY = lineY - 0.048
     setTextColor(0.58, 0.64, 0.72, 1.0)
     renderText(x + 0.02, lineY, 0.015, "Wcisnij [Ctrl + /], aby zamknac ten podglad.")
 

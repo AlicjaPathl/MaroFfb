@@ -151,6 +151,41 @@ class FSBridge:
         fs25_ok = any(os.path.exists(p) for p in self.fs25_mod_paths)
         return fs22_ok, fs25_ok
 
+    def _write_json_safe(self, path: str, json_str: str) -> None:
+        """Zapisuje JSON atomowo z fallbackiem bezpośredniego zapisu na wypadek blokady pliku w Windows."""
+        try:
+            parent = os.path.dirname(path)
+            if not path.startswith("/dev/shm"):
+                game_root = os.path.dirname(parent)
+                if not os.path.isdir(game_root):
+                    return
+                os.makedirs(parent, exist_ok=True)
+
+            tmp_path = f"{path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(json_str)
+
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_path, path)
+                    return
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.005)
+
+            # Fallback gdy Windows/FS blokuje rename pliku docelowego
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(json_str)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+
     def broadcast_music(
         self,
         track_name: str,
@@ -173,23 +208,7 @@ class FSBridge:
         json_str = json.dumps(payload, ensure_ascii=False)
 
         for p in self.music_cmd_paths:
-            try:
-                parent = os.path.dirname(p)
-                # Pomiń nieistniejące prefiksy Protona, zapisuj tylko tam gdzie istnieje katalog gry lub /dev/shm
-                if p.startswith("/dev/shm"):
-                    pass
-                else:
-                    game_root = os.path.dirname(parent)
-                    if not os.path.isdir(game_root):
-                        continue
-                    os.makedirs(parent, exist_ok=True)
-
-                tmp_path = f"{p}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.write(json_str)
-                os.replace(tmp_path, p)
-            except Exception:
-                pass
+            self._write_json_safe(p, json_str)
 
     def poll_telemetry(self) -> Tuple[bool, Optional[Dict[str, Any]]]:
         now = time.time()
@@ -285,17 +304,7 @@ class FSBridge:
         json_str = json.dumps(payload, ensure_ascii=False)
 
         for p in self._get_radio_cmd_paths():
-            try:
-                parent = os.path.dirname(p)
-                if not p.startswith("/dev/shm") and not os.path.isdir(os.path.dirname(parent)):
-                    continue
-                os.makedirs(parent, exist_ok=True)
-                tmp = p + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(json_str)
-                os.replace(tmp, p)
-            except Exception:
-                pass
+            self._write_json_safe(p, json_str)
 
     def poll_radio_state(self) -> Optional[Dict[str, Any]]:
         """
@@ -332,17 +341,7 @@ class FSBridge:
         payload = {"scope": scope if scope in ("group", "farm") else "group", "text": clean_text, "ts": time.time()}
         json_str = json.dumps(payload, ensure_ascii=False)
         for p in self._get_chat_paths("maroffb_chat_out.json"):
-            try:
-                parent = os.path.dirname(p)
-                if not p.startswith("/dev/shm") and not os.path.isdir(os.path.dirname(parent)):
-                    continue
-                os.makedirs(parent, exist_ok=True)
-                tmp = p + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(json_str)
-                os.replace(tmp, p)
-            except Exception:
-                pass
+            self._write_json_safe(p, json_str)
 
     def poll_chat_messages(self) -> List[Dict[str, Any]]:
         """Odczytuje listę odebranych wiadomości czatu z moda FS."""
