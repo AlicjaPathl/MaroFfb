@@ -97,21 +97,7 @@ def detect_package_preference(system_name: Optional[str] = None) -> str:
     """
     sys_name = system_name or platform.system()
     if sys_name == "Windows":
-        if getattr(sys, "frozen", False) and "maroffb_studio_windows" in sys.executable.lower():
-            return "win_exe"
-        return "win_setup"
-
-    if sys_name == "Linux":
-        if os.environ.get("APPIMAGE"):
-            return "appimage"
-        if os.path.isfile("/etc/arch-release") or shutil.which("pacman"):
-            return "arch"
-        if os.path.isfile("/etc/fedora-release") or os.path.isfile("/etc/redhat-release") or shutil.which("dnf"):
-            return "rpm"
-        if os.path.isfile("/etc/debian_version") or shutil.which("dpkg"):
-            return "deb"
-        return "linux_bin"
-
+        return "win_exe"
     return "linux_bin"
 
 

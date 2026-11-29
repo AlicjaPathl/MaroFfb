@@ -67,7 +67,7 @@ jobs:
             build/maroffb_fs25/FS25_maroFfb.zip
 
   build-windows:
-    name: Build Windows EXE & Setup Installer
+    name: Build Windows Binary (.exe)
     needs: [quality-checks, build-mods]
     runs-on: windows-latest
     timeout-minutes: 25
@@ -110,17 +110,6 @@ jobs:
           Write-Host "EXE version output: $out"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Build Inno Setup Installer
-        shell: pwsh
-        run: |
-          $ver = "${{ github.ref_name }}".TrimStart("v")
-          if (-not $ver -or $ver -eq "main" -or $ver -match '^\d+/merge$') { $ver = "2.0.0" }
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-          }
-          & $iscc "/DMyAppVersion=$ver" packaging\windows_installer.iss
-
       - name: Optional Code Signing (if WIN_CERT_PFX_BASE64 secret is set)
         shell: pwsh
         env:
@@ -134,17 +123,15 @@ jobs:
           $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
           [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -First 1
-          & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\MaroFFB_Studio_Windows.exe dist\MaroFFB_Studio_Setup.exe
-          & $signtool.FullName verify /pa dist\MaroFFB_Studio_Windows.exe dist\MaroFFB_Studio_Setup.exe
+          & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\MaroFFB_Studio_Windows.exe
+          & $signtool.FullName verify /pa dist\MaroFFB_Studio_Windows.exe
           Remove-Item $pfxPath -Force
 
-      - name: Upload Windows artifacts
+      - name: Upload Windows binary
         uses: actions/upload-artifact@v4
         with:
-          name: windows-binaries
-          path: |
-            dist/MaroFFB_Studio_Windows.exe
-            dist/MaroFFB_Studio_Setup.exe
+          name: windows-binary
+          path: dist/MaroFFB_Studio_Windows.exe
 
   build-linux:
     name: Build Linux Standalone Binary
@@ -173,7 +160,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install PySide6 PySide6-Addons evdev pyinstaller
 
-      - name: Build Linux standalone binary
+      - name: Build & test Linux standalone binary
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           python build.py all
           pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
@@ -190,122 +179,9 @@ jobs:
           name: linux-binary
           path: dist/MaroFFB_Studio_Linux
 
-  build-flatpak:
-    name: Build Flatpak Bundle
-    needs: build-linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: dist
-
-      - name: Install flatpak-builder & build bundle
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
-          chmod +x dist/MaroFFB_Studio_Linux
-          mkdir -p dist/packages
-          flatpak-builder --user --force-clean --repo=build/flatpak-repo build/flatpak-build packaging/flatpak/io.github.alicyapathl.MaroFFB.yml
-          flatpak build-bundle build/flatpak-repo dist/packages/MaroFFB_Studio-x86_64.flatpak io.github.alicyapathl.MaroFFB
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flatpak-package
-          path: dist/packages/MaroFFB_Studio-x86_64.flatpak
-
-  build-debian:
-    name: Build & Test DEB (Debian/Ubuntu)
-    needs: build-linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: dist
-
-      - name: Build, install, test & uninstall .deb
-        run: |
-          chmod +x dist/MaroFFB_Studio_Linux packaging/build_deb.sh
-          VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
-          ./packaging/build_deb.sh "$VER" dist/MaroFFB_Studio_Linux
-          sudo apt-get update
-          sudo apt-get install -y ./dist/packages/*.deb
-          /usr/bin/maroffb-studio --version
-          sudo apt-get remove -y maroffb-studio
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: deb-package
-          path: dist/packages/*.deb
-
-  build-fedora:
-    name: Build & Test RPM (Fedora)
-    needs: build-linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: dist
-
-      - name: Build, install, test & uninstall .rpm in Fedora container
-        run: |
-          chmod +x dist/MaroFFB_Studio_Linux packaging/build_rpm.sh
-          VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
-          docker run --rm -v "$(pwd):/work" -w /work fedora:latest bash -c "
-            dnf install -y rpm-build findutils mesa-libEGL mesa-libGL libxkbcommon dbus-libs &&
-            ./packaging/build_rpm.sh '$VER' dist/MaroFFB_Studio_Linux &&
-            dnf install -y ./dist/packages/*.rpm &&
-            /usr/bin/maroffb-studio --version &&
-            dnf remove -y maroffb-studio
-          "
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rpm-package
-          path: dist/packages/*.rpm
-
-  build-arch:
-    name: Build & Test Arch/CachyOS PKG (makepkg + namcap)
-    needs: build-linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-binary
-          path: dist
-
-      - name: Build, validate (namcap) & test package in Arch Linux container
-        run: |
-          chmod +x dist/MaroFFB_Studio_Linux packaging/arch/build_arch.sh
-          VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
-          docker run --rm -v "$(pwd):/work" -w /work archlinux:latest bash -c "
-            pacman -Syu --noconfirm base-devel namcap libglvnd libxkbcommon dbus &&
-            ./packaging/arch/build_arch.sh '$VER' dist/MaroFFB_Studio_Linux
-          "
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: arch-package
-          path: dist/packages/*.pkg.tar.zst
-
   checksum-generation:
     name: Generate SHA256SUMS.txt & SBOM
-    needs: [build-mods, build-windows, build-linux, build-flatpak, build-debian, build-fedora, build-arch]
+    needs: [build-mods, build-windows, build-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -331,7 +207,7 @@ jobs:
               "version": 1,
               "metadata": {
                   "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                  "component": {"type": "application", "name": "MaroFFB Studio", "version": os.environ.get("GITHUB_REF_NAME", "2.0.0").lstrip("v")},
+                  "component": {"type": "application", "name": "MaroFFB Studio", "version": os.environ.get("GITHUB_REF_NAME", "2.0.3").lstrip("v")},
               },
               "components": [
                   {"type": "library", "name": "PySide6", "version": ">=6.5.0"},

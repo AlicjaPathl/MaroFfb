@@ -459,6 +459,105 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(card)
 
 
+
+    def init_tab_chat(self):
+        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
+        layout = QVBoxLayout(self.tab_chat)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        top_card = QFrame()
+        top_card.setObjectName("Card")
+        t_layout = QHBoxLayout(top_card)
+        t_layout.setContentsMargins(16, 10, 16, 10)
+        t_layout.setSpacing(10)
+
+        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
+        lbl_title.setObjectName("SectionHeader")
+        t_layout.addWidget(lbl_title)
+        t_layout.addStretch()
+
+        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
+        self.lbl_chat_identity.setObjectName("ValueBadge")
+        t_layout.addWidget(self.lbl_chat_identity)
+        layout.addWidget(top_card)
+
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(10)
+
+        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
+        self.btn_chat_group.setObjectName("PrimaryButton")
+        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
+        scope_row.addWidget(self.btn_chat_group)
+
+        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
+        self.btn_chat_farm.setObjectName("PresetChip")
+        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
+        scope_row.addWidget(self.btn_chat_farm)
+
+        scope_row.addStretch()
+        layout.addLayout(scope_row)
+
+        self.chat_view = QTextEdit()
+        self.chat_view.setReadOnly(True)
+        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
+        layout.addWidget(self.chat_view, stretch=1)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(10)
+
+        self.input_chat_msg = QLineEdit()
+        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
+        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
+        input_row.addWidget(self.input_chat_msg, stretch=1)
+
+        btn_send = QPushButton("Wyślij")
+        btn_send.setObjectName("PrimaryButton")
+        btn_send.setCursor(Qt.PointingHandCursor)
+        btn_send.clicked.connect(self._send_chat_message)
+        input_row.addWidget(btn_send)
+
+        layout.addLayout(input_row)
+
+    def _set_chat_scope(self, scope: str):
+        self._chat_scope = scope
+        if scope == "group":
+            self.btn_chat_group.setObjectName("PrimaryButton")
+            self.btn_chat_farm.setObjectName("PresetChip")
+        else:
+            self.btn_chat_group.setObjectName("PresetChip")
+            self.btn_chat_farm.setObjectName("PrimaryButton")
+        self._repolish(self.btn_chat_group)
+        self._repolish(self.btn_chat_farm)
+
+    def _send_chat_message(self):
+        text = self.input_chat_msg.text().strip()
+        if not text:
+            return
+        self.input_chat_msg.clear()
+        self.fs_bridge.send_chat_message(self._chat_scope, text)
+
+    def _poll_chat_tick(self):
+        messages = self.fs_bridge.poll_chat_messages()
+        if not messages or not hasattr(self, "chat_view"):
+            return
+        for msg in messages:
+            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
+            if key in self._seen_chat_keys:
+                continue
+            self._seen_chat_keys.add(key)
+            scope = msg.get("scope", "group")
+            sender = msg.get("sender", "Gracz")
+            farm_name = msg.get("farmName", "")
+            text = msg.get("text", "")
+            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
+            color = "#38bdf8" if scope == "group" else "#4ade80"
+            self.chat_view.append(
+                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
+                f'<b>{sender}:</b> {text}'
+            )
         layout.addStretch()
 
     def init_tab_radio(self):
@@ -1697,6 +1796,105 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(card)
 
 
+
+    def init_tab_chat(self):
+        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
+        layout = QVBoxLayout(self.tab_chat)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        top_card = QFrame()
+        top_card.setObjectName("Card")
+        t_layout = QHBoxLayout(top_card)
+        t_layout.setContentsMargins(16, 10, 16, 10)
+        t_layout.setSpacing(10)
+
+        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
+        lbl_title.setObjectName("SectionHeader")
+        t_layout.addWidget(lbl_title)
+        t_layout.addStretch()
+
+        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
+        self.lbl_chat_identity.setObjectName("ValueBadge")
+        t_layout.addWidget(self.lbl_chat_identity)
+        layout.addWidget(top_card)
+
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(10)
+
+        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
+        self.btn_chat_group.setObjectName("PrimaryButton")
+        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
+        scope_row.addWidget(self.btn_chat_group)
+
+        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
+        self.btn_chat_farm.setObjectName("PresetChip")
+        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
+        scope_row.addWidget(self.btn_chat_farm)
+
+        scope_row.addStretch()
+        layout.addLayout(scope_row)
+
+        self.chat_view = QTextEdit()
+        self.chat_view.setReadOnly(True)
+        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
+        layout.addWidget(self.chat_view, stretch=1)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(10)
+
+        self.input_chat_msg = QLineEdit()
+        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
+        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
+        input_row.addWidget(self.input_chat_msg, stretch=1)
+
+        btn_send = QPushButton("Wyślij")
+        btn_send.setObjectName("PrimaryButton")
+        btn_send.setCursor(Qt.PointingHandCursor)
+        btn_send.clicked.connect(self._send_chat_message)
+        input_row.addWidget(btn_send)
+
+        layout.addLayout(input_row)
+
+    def _set_chat_scope(self, scope: str):
+        self._chat_scope = scope
+        if scope == "group":
+            self.btn_chat_group.setObjectName("PrimaryButton")
+            self.btn_chat_farm.setObjectName("PresetChip")
+        else:
+            self.btn_chat_group.setObjectName("PresetChip")
+            self.btn_chat_farm.setObjectName("PrimaryButton")
+        self._repolish(self.btn_chat_group)
+        self._repolish(self.btn_chat_farm)
+
+    def _send_chat_message(self):
+        text = self.input_chat_msg.text().strip()
+        if not text:
+            return
+        self.input_chat_msg.clear()
+        self.fs_bridge.send_chat_message(self._chat_scope, text)
+
+    def _poll_chat_tick(self):
+        messages = self.fs_bridge.poll_chat_messages()
+        if not messages or not hasattr(self, "chat_view"):
+            return
+        for msg in messages:
+            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
+            if key in self._seen_chat_keys:
+                continue
+            self._seen_chat_keys.add(key)
+            scope = msg.get("scope", "group")
+            sender = msg.get("sender", "Gracz")
+            farm_name = msg.get("farmName", "")
+            text = msg.get("text", "")
+            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
+            color = "#38bdf8" if scope == "group" else "#4ade80"
+            self.chat_view.append(
+                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
+                f'<b>{sender}:</b> {text}'
+            )
         layout.addStretch()
 
     def _on_overall_gain_changed(self, value: int):
@@ -2101,6 +2299,105 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(card)
 
 
+
+    def init_tab_chat(self):
+        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
+        layout = QVBoxLayout(self.tab_chat)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        top_card = QFrame()
+        top_card.setObjectName("Card")
+        t_layout = QHBoxLayout(top_card)
+        t_layout.setContentsMargins(16, 10, 16, 10)
+        t_layout.setSpacing(10)
+
+        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
+        lbl_title.setObjectName("SectionHeader")
+        t_layout.addWidget(lbl_title)
+        t_layout.addStretch()
+
+        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
+        self.lbl_chat_identity.setObjectName("ValueBadge")
+        t_layout.addWidget(self.lbl_chat_identity)
+        layout.addWidget(top_card)
+
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(10)
+
+        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
+        self.btn_chat_group.setObjectName("PrimaryButton")
+        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
+        scope_row.addWidget(self.btn_chat_group)
+
+        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
+        self.btn_chat_farm.setObjectName("PresetChip")
+        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
+        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
+        scope_row.addWidget(self.btn_chat_farm)
+
+        scope_row.addStretch()
+        layout.addLayout(scope_row)
+
+        self.chat_view = QTextEdit()
+        self.chat_view.setReadOnly(True)
+        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
+        layout.addWidget(self.chat_view, stretch=1)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(10)
+
+        self.input_chat_msg = QLineEdit()
+        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
+        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
+        input_row.addWidget(self.input_chat_msg, stretch=1)
+
+        btn_send = QPushButton("Wyślij")
+        btn_send.setObjectName("PrimaryButton")
+        btn_send.setCursor(Qt.PointingHandCursor)
+        btn_send.clicked.connect(self._send_chat_message)
+        input_row.addWidget(btn_send)
+
+        layout.addLayout(input_row)
+
+    def _set_chat_scope(self, scope: str):
+        self._chat_scope = scope
+        if scope == "group":
+            self.btn_chat_group.setObjectName("PrimaryButton")
+            self.btn_chat_farm.setObjectName("PresetChip")
+        else:
+            self.btn_chat_group.setObjectName("PresetChip")
+            self.btn_chat_farm.setObjectName("PrimaryButton")
+        self._repolish(self.btn_chat_group)
+        self._repolish(self.btn_chat_farm)
+
+    def _send_chat_message(self):
+        text = self.input_chat_msg.text().strip()
+        if not text:
+            return
+        self.input_chat_msg.clear()
+        self.fs_bridge.send_chat_message(self._chat_scope, text)
+
+    def _poll_chat_tick(self):
+        messages = self.fs_bridge.poll_chat_messages()
+        if not messages or not hasattr(self, "chat_view"):
+            return
+        for msg in messages:
+            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
+            if key in self._seen_chat_keys:
+                continue
+            self._seen_chat_keys.add(key)
+            scope = msg.get("scope", "group")
+            sender = msg.get("sender", "Gracz")
+            farm_name = msg.get("farmName", "")
+            text = msg.get("text", "")
+            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
+            color = "#38bdf8" if scope == "group" else "#4ade80"
+            self.chat_view.append(
+                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
+                f'<b>{sender}:</b> {text}'
+            )
 
     def append_log(self, message: str):
         ts = datetime.now().strftime("%H:%M:%S")

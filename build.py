@@ -176,16 +176,6 @@ def build_release_time() -> int:
             res = subprocess.run(cmd, cwd=str(ROOT_DIR))
             if res.returncode != 0:
                 print("[WARN] PyInstaller Windows build failed.")
-            else:
-                # Optional Inno Setup if installed locally
-                iscc = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
-                if iscc.is_file():
-                    iss_res = subprocess.run(
-                        [str(iscc), f"/DMyAppVersion={APP_VERSION}", f"/O{out_dir}", str(ROOT_DIR / "packaging" / "windows_installer.iss")],
-                        cwd=str(ROOT_DIR),
-                    )
-                    if iss_res.returncode != 0:
-                        print("[WARN] Inno Setup build failed.")
         elif sys_name == "Linux":
             cmd = [
                 sys.executable, "-m", "PyInstaller",
@@ -201,20 +191,8 @@ def build_release_time() -> int:
                 "ffbGui.py",
             ]
             res = subprocess.run(cmd, cwd=str(ROOT_DIR))
-            linux_bin = out_dir / "MaroFFB_Studio_Linux"
-            if res.returncode == 0 and linux_bin.is_file():
-                for script_rel in (
-                    "packaging/build_deb.sh",
-                    "packaging/build_rpm.sh",
-                ):
-                    script_p = ROOT_DIR / script_rel
-                    if script_p.is_file():
-                        subprocess.run(["bash", str(script_p), APP_VERSION, str(linux_bin)], cwd=str(ROOT_DIR))
-                pkg_dir = ROOT_DIR / "dist" / "packages"
-                if pkg_dir.is_dir():
-                    for f in pkg_dir.iterdir():
-                        if f.is_file():
-                            shutil.copy2(f, out_dir / f.name)
+            if res.returncode != 0:
+                print("[WARN] PyInstaller Linux build failed.")
     else:
         print("[INFO] PyInstaller nie jest zainstalowany w tym środowisku — pominięto binarkę desktopową.")
 
