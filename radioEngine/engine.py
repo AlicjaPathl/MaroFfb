@@ -103,15 +103,22 @@ class RadioSlot:
         js = """
         (function() {
             var v = document.querySelector('video');
+            var url = window.location.href;
+            var linkEl = document.querySelector('ytmusic-player-bar a.ytp-title-link, a.yt-simple-endpoint.style-scope.yt-formatted-string[href*="watch?v="]');
+            if (url.indexOf('watch?v=') === -1 && linkEl && linkEl.href) {
+                url = linkEl.href;
+            }
+            var titleEl = document.querySelector('ytmusic-player-bar .title');
+            var title = titleEl ? titleEl.textContent.trim() : document.title.replace(' - YouTube Music', '').replace(' - YouTube', '').trim();
             if (v) {
                 return {
                     pos: v.currentTime || 0,
                     playing: !v.paused,
-                    title: document.title.replace(' - YouTube Music', '').replace(' - YouTube', '').trim(),
-                    url: window.location.href
+                    title: title,
+                    url: url
                 };
             }
-            return { pos: 0, playing: false, title: '', url: '' };
+            return { pos: 0, playing: false, title: title, url: url };
         })();
         """
 
@@ -228,7 +235,9 @@ class RadioEngine:
             return None
 
         slot.start_hosting(channel)
-        slot.load_yt_music()
+        current_url = slot.browser.url().toString() if slot.browser is not None else ""
+        if "youtube.com" not in current_url:
+            slot.load_yt_music()
         return slot
 
     def stop_hosting(self, channel: str) -> bool:

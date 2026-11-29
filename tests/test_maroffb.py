@@ -132,9 +132,10 @@ class TestMaroFfbV1(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         win = ffbGui.FFBMainWindow()
-        self.assertEqual(win.tabs.count(), 7)
+        self.assertEqual(win.tabs.count(), 8)
         self.assertTrue(hasattr(win, "slider_fs_centering"))
         self.assertTrue(hasattr(win, "btn_check_update"))
+        self.assertTrue(hasattr(win, "chat_view"))
         win.close()
 
 

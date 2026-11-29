@@ -275,7 +275,11 @@ function MaroFFB.onChannelSyncReceived(channel, trackName, streamUrl, trackPosit
         return
     end
 
-    MaroFFB.channelTrack = trackName or ""
+    local cleanTrack = trackName or ""
+    if cleanTrack == "" and (streamUrl or "") ~= "" then
+        cleanTrack = "YouTube Music"
+    end
+    MaroFFB.channelTrack = cleanTrack
     MaroFFB.channelStreamUrl = streamUrl or ""
     MaroFFB.channelPosSec = trackPositionSec or 0
     MaroFFB.channelIsPlaying = isPlaying and true or false
@@ -506,6 +510,119 @@ function MaroFFB.readAppRadioCommand()
 end
 
 -- ==========================================
+-- CHAT GRUPOWY & GOSPODARSTWA (FS22 & FS25)
+-- ==========================================
+MaroFFB.chatHistory = {}
+
+function MaroFFB.getPlayerAndFarmInfo()
+    local playerName = "Gracz"
+    local farmId = 0
+    local farmName = ""
+
+    if g_currentMission ~= nil then
+        if g_currentMission.playerNickname ~= nil and g_currentMission.playerNickname ~= "" then
+            playerName = tostring(g_currentMission.playerNickname)
+        end
+        if g_currentMission.getFarmId ~= nil then
+            farmId = tonumber(g_currentMission:getFarmId()) or 0
+        elseif g_currentMission.player ~= nil and g_currentMission.player.farmId ~= nil then
+            farmId = tonumber(g_currentMission.player.farmId) or 0
+        end
+        if g_farmManager ~= nil and g_farmManager.getFarmById ~= nil and farmId > 0 then
+            local farm = g_farmManager:getFarmById(farmId)
+            if farm ~= nil and farm.name ~= nil then
+                farmName = tostring(farm.name)
+            end
+        end
+    end
+    return playerName, farmId, farmName
+end
+
+function MaroFFB.writeChatInbox()
+    local items = {}
+    for _, m in ipairs(MaroFFB.chatHistory) do
+        table.insert(items, string.format(
+            '{"scope":"%s","farmId":%d,"sender":"%s","farmName":"%s","text":"%s","ts":%d}',
+            MaroFFB.escapeJson(m.scope),
+            m.farmId or 0,
+            MaroFFB.escapeJson(m.sender),
+            MaroFFB.escapeJson(m.farmName),
+            MaroFFB.escapeJson(m.text),
+            m.ts or 0
+        ))
+    end
+    local jsonStr = "[" .. table.concat(items, ",") .. "]"
+
+    local paths = {}
+    if getUserProfileAppPath ~= nil then
+        table.insert(paths, getUserProfileAppPath() .. "modSettings/maroffb_chat_in.json")
+    end
+    table.insert(paths, "Z:/dev/shm/maroffb_chat_in.json")
+
+    for _, p in ipairs(paths) do
+        local parent = p:match("^(.+)[/\\][^/\\]+$")
+        if parent ~= nil and createFolder ~= nil then
+            createFolder(parent)
+        end
+        local f = io.open(p, "w")
+        if f ~= nil then
+            f:write(jsonStr)
+            f:close()
+        end
+    end
+end
+
+function MaroFFB.onChatMessageReceived(scope, farmId, senderName, farmName, text)
+    if (text or "") == "" then
+        return
+    end
+    local _, myFarmId, _ = MaroFFB.getPlayerAndFarmInfo()
+    if scope == "farm" and farmId ~= nil and farmId > 0 and myFarmId ~= farmId then
+        return
+    end
+
+    table.insert(MaroFFB.chatHistory, {
+        scope = scope or "group",
+        farmId = farmId or 0,
+        sender = senderName or "Gracz",
+        farmName = farmName or "",
+        text = text or "",
+        ts = math.floor(g_time or 0),
+    })
+    if #MaroFFB.chatHistory > 50 then
+        table.remove(MaroFFB.chatHistory, 1)
+    end
+    MaroFFB.writeChatInbox()
+end
+
+function MaroFFB.readAppChatCommand()
+    local cmdPaths = {}
+    if getUserProfileAppPath ~= nil then
+        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_chat_out.json")
+    end
+    table.insert(cmdPaths, "Z:/dev/shm/maroffb_chat_out.json")
+
+    for _, p in ipairs(cmdPaths) do
+        local f = io.open(p, "r")
+        if f ~= nil then
+            local content = f:read("*all")
+            f:close()
+            MaroFFB.removeFileSafe(p)
+
+            if content ~= nil and content ~= "" then
+                local scope = content:match('"scope"%s*:%s*"([^"]*)"') or "group"
+                local text = content:match('"text"%s*:%s*"([^"]*)"') or ""
+                if text ~= "" and MaroChatEvent ~= nil and MaroChatEvent.sendEvent ~= nil then
+                    local playerName, farmId, farmName = MaroFFB.getPlayerAndFarmInfo()
+                    MaroChatEvent.sendEvent(scope, farmId, playerName, farmName, text)
+                end
+                break
+            end
+        end
+    end
+end
+
+-- ==========================================
 -- UPDATE: TELEMETRY STREAMING (~1 ms Latency)
 -- ==========================================
 function MaroFFB:onUpdate(dt)
@@ -515,6 +632,7 @@ function MaroFFB:onUpdate(dt)
             MaroFFB.lastTelemetryTime = currentTime
             MaroFFB.readAppChannelCommand()
             MaroFFB.readAppRadioCommand()
+            MaroFFB.readAppChatCommand()
             if MaroFFBSettings == nil or MaroFFBSettings.data.telemetryEnabled then
                 MaroFFB.exportTelemetry(self)
             end
@@ -566,10 +684,14 @@ function MaroFFB.exportTelemetry(vehicle)
         currentTrackPos = currentTrackPos + ((g_time - MaroFFB.channelLastUpdate) / 1000.0)
     end
 
+    local playerName, farmId, farmName = MaroFFB.getPlayerAndFarmInfo()
     local jsonStr = string.format(
-        '{"proto": 2, "type": "telemetry", "ts": %d, "speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "steer": %.3f, "time": %d, "game": "%s", "channel": "%s", "isHost": %s, "musicTrack": "%s", "musicUrl": "%s", "musicPos": %.1f, "musicPlaying": %s, "musicHost": "%s", "musicSender": "%s"}\n',
+        '{"proto": 2, "type": "telemetry", "ts": %d, "speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "steer": %.3f, "time": %d, "game": "%s", "playerName": "%s", "farmId": %d, "farmName": "%s", "channel": "%s", "isHost": %s, "musicTrack": "%s", "musicUrl": "%s", "musicPos": %.1f, "musicPlaying": %s, "musicHost": "%s", "musicSender": "%s"}\n',
         (g_time or 0), speed, rpm, gear, MaroFFB.currentPhysicalGear, MaroFFB.splitterOffset, mass, avgSlip, steer, (g_time or 0),
         MaroFFB.escapeJson(MaroFFB.getGameVersion()),
+        MaroFFB.escapeJson(playerName),
+        farmId,
+        MaroFFB.escapeJson(farmName),
         MaroFFB.escapeJson(MaroFFB.currentChannel),
         tostring(MaroFFB.isHost),
         MaroFFB.escapeJson(MaroFFB.channelTrack),

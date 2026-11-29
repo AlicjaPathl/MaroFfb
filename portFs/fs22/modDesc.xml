@@ -17,6 +17,7 @@
         <sourceFile filename="scripts/maroFfbPort.lua" />
         <sourceFile filename="scripts/MaroMusicSyncEvent.lua" />
         <sourceFile filename="scripts/MaroAdEvent.lua" />
+        <sourceFile filename="scripts/MaroChatEvent.lua" />
         <sourceFile filename="scripts/maroFfbSettings.lua" />
         <sourceFile filename="scripts/maroFfbRegister.lua" />
     </extraSourceFiles>

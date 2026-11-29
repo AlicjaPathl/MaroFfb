@@ -83,6 +83,7 @@ def validate_mod(target: str) -> bool:
         "scripts/maroFfbSettings.lua",
         "scripts/MaroMusicSyncEvent.lua",
         "scripts/MaroAdEvent.lua",
+        "scripts/MaroChatEvent.lua",
         "l10n/l10n_pl.xml",
         "l10n/l10n_en.xml",
     }

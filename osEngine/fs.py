@@ -313,3 +313,46 @@ class FSBridge:
                 except Exception:
                     pass
         return None
+
+    # ─── Czat grupowy i gospodarstwa ─────────────────────────────────────────
+
+    def _get_chat_paths(self, filename: str) -> list:
+        paths = []
+        if os.path.isdir("/dev/shm"):
+            paths.append(f"/dev/shm/{filename}")
+        for _, base_dir in self._candidate_fs_dirs():
+            paths.append(os.path.join(base_dir, "modSettings", filename))
+        return paths
+
+    def send_chat_message(self, scope: str, text: str) -> None:
+        """Wysyła wiadomość czatu ('group' lub 'farm') do moda FS przez plik JSON."""
+        clean_text = (text or "").replace('"', "'").replace("\n", " ").strip()
+        if not clean_text:
+            return
+        payload = {"scope": scope if scope in ("group", "farm") else "group", "text": clean_text, "ts": time.time()}
+        json_str = json.dumps(payload, ensure_ascii=False)
+        for p in self._get_chat_paths("maroffb_chat_out.json"):
+            try:
+                parent = os.path.dirname(p)
+                if not p.startswith("/dev/shm") and not os.path.isdir(os.path.dirname(parent)):
+                    continue
+                os.makedirs(parent, exist_ok=True)
+                tmp = p + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(json_str)
+                os.replace(tmp, p)
+            except Exception:
+                pass
+
+    def poll_chat_messages(self) -> List[Dict[str, Any]]:
+        """Odczytuje listę odebranych wiadomości czatu z moda FS."""
+        for p in self._get_chat_paths("maroffb_chat_in.json"):
+            if os.path.isfile(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.loads(f.read().strip() or "[]")
+                    if isinstance(data, list):
+                        return data
+                except Exception:
+                    pass
+        return []
