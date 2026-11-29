@@ -1,12 +1,40 @@
-/* ComboBox */
-QComboBox {
-    background-color: #11141c;
-    border: 1px solid #2c3547;
+/* LineEdit, ComboBox & Sliders */
+QLineEdit {
+    background-color: #0e131d;
+    border: 1px solid #28344a;
     border-radius: 8px;
     color: #f8fafc;
     font-size: 13px;
-    padding: 8px 14px;
-    min-height: 22px;
+    padding: 6px 12px;
+}
+
+QLineEdit:hover {
+    border-color: #0284c7;
+}
+
+QLineEdit:focus {
+    border-color: #38bdf8;
+}
+
+QLineEdit#ChannelInput {
+    font-size: 15px;
+    font-weight: 800;
+    color: #38bdf8;
+    background-color: #0c1018;
+    border: 1px solid #2b3a55;
+    border-radius: 8px;
+    padding: 5px 8px;
+}
+
+QComboBox {
+    background-color: #0e131d;
+    border: 1px solid #28344a;
+    border-radius: 8px;
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 14px;
+    min-height: 20px;
 }
 
 QComboBox:hover {
@@ -33,8 +61,8 @@ QComboBox::down-arrow {
 }
 
 QComboBox QAbstractItemView {
-    background-color: #171b26;
-    border: 1px solid #2c3547;
+    background-color: #141926;
+    border: 1px solid #2c3850;
     border-radius: 8px;
     color: #f1f5f9;
     selection-background-color: #0284c7;
@@ -46,7 +74,8 @@ QComboBox QAbstractItemView {
 /* Sliders */
 QSlider::groove:horizontal {
     height: 8px;
-    background: #11141c;
+    background: #0c1018;
+    border: 1px solid #1e2738;
     border-radius: 4px;
 }
 
@@ -58,13 +87,30 @@ QSlider::sub-page:horizontal {
 QSlider::handle:horizontal {
     background: #f8fafc;
     border: 2px solid #0284c7;
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     margin: -6px 0;
-    border-radius: 11px;
+    border-radius: 10px;
 }
 
 QSlider::handle:horizontal:hover {
     background: #ffffff;
     border: 2px solid #38bdf8;
+}
+
+/* Torque / Progress Bar */
+QProgressBar#TorqueBar {
+    background-color: #0b0f17;
+    border: 1px solid #1e283b;
+    border-radius: 6px;
+    text-align: center;
+    color: #e2e8f0;
+    font-size: 11px;
+    font-weight: 700;
+    min-height: 18px;
+}
+
+QProgressBar#TorqueBar::chunk {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:0.6 #38bdf8, stop:1 #10b981);
+    border-radius: 5px;
 }

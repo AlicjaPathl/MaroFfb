@@ -1,32 +1,33 @@
+/* Tabs */
 QTabWidget::pane {
-    border: 1px solid #242b3a;
-    background-color: #131722;
+    border: 1px solid #222c40;
+    background-color: #10141f;
     border-radius: 12px;
     top: -1px;
 }
 
 QTabBar::tab {
-    background-color: #181d2a;
+    background-color: #151b28;
     color: #94a3b8;
-    border: 1px solid #242b3a;
+    border: 1px solid #222c40;
     border-bottom: none;
     border-top-left-radius: 10px;
     border-top-right-radius: 10px;
-    padding: 10px 24px;
+    padding: 9px 18px;
     margin-right: 4px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
 }
 
 QTabBar::tab:hover {
-    background-color: #202738;
-    color: #e2e8f0;
+    background-color: #1d2536;
+    color: #f1f5f9;
 }
 
 QTabBar::tab:selected {
-    background-color: #131722;
+    background-color: #10141f;
     color: #38bdf8;
-    border: 1px solid #242b3a;
+    border: 1px solid #222c40;
     border-bottom: 2px solid #38bdf8;
     font-weight: 700;
 }

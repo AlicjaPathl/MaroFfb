@@ -1,27 +1,35 @@
+/* Buttons */
 QPushButton {
-    background-color: #202634;
-    color: #f1f5f9;
-    border: 1px solid #323d52;
+    background-color: #1b2232;
+    color: #e2e8f0;
+    border: 1px solid #2e3b54;
     border-radius: 8px;
-    padding: 8px 18px;
-    font-size: 13px;
+    padding: 8px 16px;
+    font-size: 12px;
     font-weight: 600;
 }
 
 QPushButton:hover {
-    background-color: #2a3346;
-    border-color: #42516d;
+    background-color: #252f44;
+    border-color: #475b80;
+    color: #ffffff;
 }
 
 QPushButton:pressed {
-    background-color: #171c26;
+    background-color: #141a27;
+}
+
+QPushButton:disabled {
+    background-color: #131823;
+    color: #475569;
+    border-color: #1e2636;
 }
 
 QPushButton#PrimaryButton {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #06b6d4);
-    border: none;
+    border: 1px solid #38bdf8;
     color: #ffffff;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -33,11 +41,23 @@ QPushButton#PrimaryButton:pressed {
     background: #075985;
 }
 
+QPushButton#SuccessButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
+    border: 1px solid #34d399;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QPushButton#SuccessButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #059669);
+}
+
 QPushButton#StopButton {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #dc2626, stop:1 #ef4444);
-    border: none;
+    border: 1px solid #f87171;
     color: #ffffff;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -47,4 +67,20 @@ QPushButton#StopButton:hover {
 
 QPushButton#StopButton:pressed {
     background: #991b1b;
+}
+
+QPushButton#PresetChip {
+    background-color: #151b28;
+    color: #cbd5e1;
+    border: 1px solid #28344c;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QPushButton#PresetChip:hover {
+    background-color: #1f293d;
+    border-color: #38bdf8;
+    color: #38bdf8;
 }

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 import sys
 import os
+import json
+import platform
+from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -18,15 +22,39 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QGridLayout,
     QListWidget,
-    QListWidgetItem
+    QListWidgetItem,
+    QLineEdit,
+    QProgressBar,
+    QFileDialog,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QMessageBox,
+    QInputDialog,
 )
+
+try:
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWebEngineCore import (
+        QWebEngineProfile,
+        QWebEnginePage,
+        QWebEngineSettings,
+    )
+    WEBENGINE_AVAILABLE = True
+except ImportError:
+    QWebEngineView = None  # type: ignore
+    QWebEngineProfile = None  # type: ignore
+    QWebEnginePage = None  # type: ignore
+    QWebEngineSettings = None  # type: ignore
+    WEBENGINE_AVAILABLE = False
 
 from osEngine import get_device_manager, FSBridge
 from ffbEngine.engine import FFBPhysicsEngine
-
-from PySide6.QtCore import QUrl
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+from radioEngine.engine import RadioEngine
+from radioEngine.broadcaster import RadioBroadcaster
+from connectEngine.discovery import GameDiscovery, GameEntry, GamePlatform
+from connectEngine.installer import ModInstaller, InstallStatus
+from connectEngine.protocol import MaroProtocol
 
 
 class FFBMainWindow(QMainWindow):
@@ -37,26 +65,76 @@ class FFBMainWindow(QMainWindow):
         self.fs_bridge = FSBridge(udp_port=49800)
         self.physics_engine = FFBPhysicsEngine()
 
-        # Pętla telemetrii (50 Hz = 20ms)
+        # Radio Engine
+        self.radio_engine = RadioEngine(parent=self)
+        self.radio_broadcaster = RadioBroadcaster(self.fs_bridge)
+
+        # Connect Engine — wykrywanie gier i instalacja modów
+        self.game_discovery = GameDiscovery()
+        self.mod_installer = ModInstaller()
+        self.maro_protocol = MaroProtocol()
+        self._discovered_games: list = []   # List[GameEntry]
+
+        self.autoffb_enabled = True
+        self.manual_sim_speed = 30.0
+        self.is_channel_host = True
+        self.current_channel = "1.00"
+        self.radio_mode = "HOST"  # "HOST" lub "CLIENT"
+        self.last_synced_url = ""
+        self.last_synced_pos = -1.0
+        self.log_history = []
+        self._last_bottom_state = None
+        self._last_conn_state = None
+
+        # Timery (uruchamiane dopiero po pełnej inicjalizacji UI)
         self.telemetry_timer = QTimer(self)
         self.telemetry_timer.setInterval(20)
         self.telemetry_timer.timeout.connect(self.read_telemetry_loop)
-        self.telemetry_timer.start()
 
-        # Symulator manualny / podgląd
         self.sim_timer = QTimer(self)
         self.sim_timer.setInterval(20)
         self.sim_timer.timeout.connect(self.update_terrain_simulation)
-        self.manual_sim_speed = 30.0
+
+        self.host_broadcast_timer = QTimer(self)
+        self.host_broadcast_timer.setInterval(1000)
+        self.host_broadcast_timer.timeout.connect(self._radio_broadcast_tick)
 
         self.init_ui()
         self.load_stylesheet()
+        self._load_user_profile()
         self.refresh_devices()
+        self._scan_games()
+        self.update_bottom_status_bar(False)
+        self.append_log("Aplikacja MaroFFB Studio v1.0.0 uruchomiona (FS22 & FS25).")
+
+        self.telemetry_timer.start()
+        self.host_broadcast_timer.start()
+
+    @staticmethod
+    def _repolish(widget):
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def _create_metric_tile(self, title_text: str, initial_value: str) -> tuple:
+        tile = QFrame()
+        tile.setObjectName("MetricTile")
+        tile_layout = QVBoxLayout(tile)
+        tile_layout.setContentsMargins(14, 12, 14, 12)
+        tile_layout.setSpacing(4)
+
+        lbl_title = QLabel(title_text)
+        lbl_title.setObjectName("MetricTileLabel")
+        lbl_val = QLabel(initial_value)
+        lbl_val.setObjectName("MetricTileValue")
+
+        tile_layout.addWidget(lbl_title)
+        tile_layout.addWidget(lbl_val)
+        return tile, lbl_val
 
     def init_ui(self):
         self.setWindowTitle("MaroFFB & Steering Wheel Studio — FS22 & FS25 Bridge")
-        self.resize(920, 720)
-        self.setMinimumSize(800, 600)
+        self.resize(1020, 760)
+        self.setMinimumSize(860, 640)
 
         central_widget = QWidget()
         central_widget.setObjectName("CentralWidget")
@@ -69,50 +147,92 @@ class FFBMainWindow(QMainWindow):
         # Content Area
         content_widget = QWidget()
         content_layout = QVBoxLayout(content_widget)
-        content_layout.setContentsMargins(28, 22, 28, 14)
-        content_layout.setSpacing(16)
+        content_layout.setContentsMargins(24, 18, 24, 12)
+        content_layout.setSpacing(14)
 
         # Header
-        header_layout = QVBoxLayout()
-        header_layout.setSpacing(4)
-        title = QLabel("MAROFFB STUDIO")
+        header_row = QHBoxLayout()
+        header_row.setSpacing(12)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title = QLabel("MAROFFB STUDIO v1.0.0")
         title.setObjectName("TitleLabel")
-        subtitle = QLabel("Modular FFB & OS Engine (Linux evdev / Windows DirectInput / FS Bridge)")
+        subtitle = QLabel("Force Feedback, Shifter Bridge, Radio Sync & Mod Installer (FS22 & FS25)")
         subtitle.setObjectName("SubtitleLabel")
-        header_layout.addWidget(title)
-        header_layout.addWidget(subtitle)
-        content_layout.addLayout(header_layout)
+        title_col.addWidget(title)
+        title_col.addWidget(subtitle)
+        header_row.addLayout(title_col)
+        header_row.addStretch()
+
+        backend_name = "Linux evdev" if platform.system() != "Windows" else "Windows DirectInput"
+        self.lbl_platform_pill = QLabel(f"OS ENGINE: {backend_name}")
+        self.lbl_platform_pill.setObjectName("VersionPill")
+        header_row.addWidget(self.lbl_platform_pill, alignment=Qt.AlignVCenter)
+
+        self.lbl_wheel_pill = QLabel("● KIEROWNICA: ROZŁĄCZONA")
+        self.lbl_wheel_pill.setObjectName("WheelStatusPill")
+        self.lbl_wheel_pill.setProperty("connected", "false")
+        header_row.addWidget(self.lbl_wheel_pill, alignment=Qt.AlignVCenter)
+
+        content_layout.addLayout(header_row)
+
+        # Global Hardware Connection Bar (dostępny z każdej zakładki)
+        hw_bar = QFrame()
+        hw_bar.setObjectName("HardwareBar")
+        hw_layout = QHBoxLayout(hw_bar)
+        hw_layout.setContentsMargins(14, 10, 14, 10)
+        hw_layout.setSpacing(10)
+
+        lbl_hw = QLabel("KIEROWNICA FFB:")
+        lbl_hw.setObjectName("SectionHeader")
+        hw_layout.addWidget(lbl_hw)
+
+        self.device_combo = QComboBox()
+        self.device_combo.setMinimumWidth(260)
+        hw_layout.addWidget(self.device_combo, stretch=1)
+
+        self.btn_refresh = QPushButton("Odśwież")
+        self.btn_refresh.setCursor(Qt.PointingHandCursor)
+        self.btn_refresh.clicked.connect(self.refresh_devices)
+        hw_layout.addWidget(self.btn_refresh)
+
+        self.btn_connect = QPushButton("Połącz")
+        self.btn_connect.setObjectName("PrimaryButton")
+        self.btn_connect.setCursor(Qt.PointingHandCursor)
+        self.btn_connect.clicked.connect(self.toggle_connection)
+        hw_layout.addWidget(self.btn_connect)
+
+        content_layout.addWidget(hw_bar)
 
         # Tabs Widget
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
 
-        # Tab 1: Telemetria FS22 / FS25 na żywo
         self.tab_fs = QWidget()
         self.init_tab_fs()
         self.tabs.addTab(self.tab_fs, "Telemetria Gry (Live)")
 
-        # Tab 2: Synchronizacja Muzyki YT & FS (Discord/Spotify Sync)
-        self.tab_yt = QWidget()
-        self.init_tab_yt()
-        self.tabs.addTab(self.tab_yt, "YT Music Sync (Wspólna Muzyka)")
+        self.tab_radio = QWidget()
+        self.init_tab_radio()
+        self.tabs.addTab(self.tab_radio, "📻 RADIO")
 
-        # Tab 3: Symulator terenu (ffbEngine)
         self.tab_terrain = QWidget()
         self.init_tab_terrain()
-        self.tabs.addTab(self.tab_terrain, "Silnik Terenu (ffbEngine)")
+        self.tabs.addTab(self.tab_terrain, "Silnik Terenu")
 
-        # Tab 4: Stałe FFB (Direct)
         self.tab_constant = QWidget()
         self.init_tab_constant()
         self.tabs.addTab(self.tab_constant, "Stałe FFB (Direct)")
 
-        # Tab 5: Profile Symulatora
         self.tab_profiles = QWidget()
         self.init_tab_profiles()
         self.tabs.addTab(self.tab_profiles, "Profile Symulatora")
 
-        # Tab 6: Diagnostyka
+        self.tab_installer = QWidget()
+        self.init_tab_installer()
+        self.tabs.addTab(self.tab_installer, "📦 Instalator (FS22 & FS25)")
+
         self.tab_diagnostics = QWidget()
         self.init_tab_diagnostics()
         self.tabs.addTab(self.tab_diagnostics, "Diagnostyka & Logi")
@@ -124,27 +244,32 @@ class FFBMainWindow(QMainWindow):
         self.bottom_bar = QFrame()
         self.bottom_bar.setObjectName("BottomBarDefault")
         bottom_layout = QHBoxLayout(self.bottom_bar)
-        bottom_layout.setContentsMargins(20, 10, 20, 10)
+        bottom_layout.setContentsMargins(20, 9, 20, 9)
 
         self.lbl_bottom_status = QLabel("Inicjalizacja połączenia...")
         self.lbl_bottom_status.setObjectName("BottomBarText")
-        bottom_layout.addWidget(self.lbl_bottom_status)
+        bottom_layout.addWidget(self.lbl_bottom_status, stretch=1)
+
+        self.lbl_bottom_wheel = QLabel("Urządzenie: Brak")
+        self.lbl_bottom_wheel.setObjectName("BottomBarWheel")
+        self.lbl_bottom_wheel.setProperty("connected", "false")
+        bottom_layout.addWidget(self.lbl_bottom_wheel)
 
         main_layout.addWidget(self.bottom_bar)
 
     def init_tab_fs(self):
         layout = QVBoxLayout(self.tab_fs)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(14)
 
         card = QFrame()
         card.setObjectName("Card")
         c_layout = QVBoxLayout(card)
         c_layout.setContentsMargins(18, 16, 18, 16)
-        c_layout.setSpacing(16)
+        c_layout.setSpacing(14)
 
         header_row = QHBoxLayout()
-        title = QLabel("Mostek Danych Telemetrycznych (osEngine.fs -> ffbEngine)")
+        title = QLabel("Mostek Telemetrii Czasu Rzeczywistego (< 1 ms)")
         title.setObjectName("SectionHeader")
         header_row.addWidget(title)
         header_row.addStretch()
@@ -155,51 +280,55 @@ class FFBMainWindow(QMainWindow):
         c_layout.addLayout(header_row)
 
         grid = QGridLayout()
-        grid.setSpacing(14)
+        grid.setSpacing(12)
 
-        grid.addWidget(QLabel("Prędkość (km/h):"), 0, 0)
-        self.val_fs_speed = QLabel("0.0 km/h")
-        self.val_fs_speed.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_speed, 0, 1)
+        t1, self.val_fs_speed = self._create_metric_tile("Prędkość pojazdu", "0.0 km/h")
+        t2, self.val_fs_rpm = self._create_metric_tile("Obroty silnika", "0 RPM")
+        t3, self.val_fs_gear = self._create_metric_tile("Bieg w grze", "Luz (N)")
+        t4, self.val_fs_splitter = self._create_metric_tile("Zakres Splittera", "+0")
+        t5, self.val_fs_phys = self._create_metric_tile("Shifter fizyczny", "Neutral (N)")
+        t6, self.val_fs_slip = self._create_metric_tile("Uślizg kół (Slip)", "0.0 %")
+        t7, self.val_fs_steer = self._create_metric_tile("Kąt skrętu", "0.00")
+        t8, self.val_fs_mass = self._create_metric_tile("Masa zestawu", "0.0 t")
 
-        grid.addWidget(QLabel("Obroty silnika (RPM):"), 0, 2)
-        self.val_fs_rpm = QLabel("0 RPM")
-        self.val_fs_rpm.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_rpm, 0, 3)
-
-        grid.addWidget(QLabel("Aktualny Bieg w Grze:"), 1, 0)
-        self.val_fs_gear = QLabel("0 (Neutral)")
-        self.val_fs_gear.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_gear, 1, 1)
-
-        grid.addWidget(QLabel("Stan Splittera / Nakładki:"), 1, 2)
-        self.val_fs_splitter = QLabel("+0")
-        self.val_fs_splitter.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_splitter, 1, 3)
-
-        grid.addWidget(QLabel("Fizyczny Bieg Shiftera:"), 2, 0)
-        self.val_fs_phys = QLabel("Luz (N)")
-        self.val_fs_phys.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_phys, 2, 1)
-
-        grid.addWidget(QLabel("Uślizg Kół (Slip):"), 2, 2)
-        self.val_fs_slip = QLabel("0.00 %")
-        self.val_fs_slip.setObjectName("SimMetricValue")
-        grid.addWidget(self.val_fs_slip, 2, 3)
+        grid.addWidget(t1, 0, 0)
+        grid.addWidget(t2, 0, 1)
+        grid.addWidget(t3, 0, 2)
+        grid.addWidget(t4, 0, 3)
+        grid.addWidget(t5, 1, 0)
+        grid.addWidget(t6, 1, 1)
+        grid.addWidget(t7, 1, 2)
+        grid.addWidget(t8, 1, 3)
 
         c_layout.addLayout(grid)
+
+        # Wskaźnik siły FFB na żywo
+        torque_row = QHBoxLayout()
+        torque_row.setSpacing(12)
+        lbl_torque = QLabel("WYJŚCIE FFB (LIVE):")
+        lbl_torque.setObjectName("MutedLabel")
+        torque_row.addWidget(lbl_torque)
+
+        self.fs_torque_bar = QProgressBar()
+        self.fs_torque_bar.setObjectName("TorqueBar")
+        self.fs_torque_bar.setRange(0, 100)
+        self.fs_torque_bar.setValue(0)
+        self.fs_torque_bar.setFormat("0% (0)")
+        torque_row.addWidget(self.fs_torque_bar, stretch=1)
+        c_layout.addLayout(torque_row)
 
         opt_box = QFrame()
         opt_box.setObjectName("TelemetryCard")
         opt_layout = QHBoxLayout(opt_box)
-        opt_layout.setContentsMargins(12, 10, 12, 10)
+        opt_layout.setContentsMargins(14, 10, 14, 10)
 
         self.lbl_ffb_auto_state = QLabel("Tryb Force Feedback: ffbEngine.compute (Aktywny)")
-        self.lbl_ffb_auto_state.setStyleSheet("color: #38bdf8; font-weight: 600;")
+        self.lbl_ffb_auto_state.setObjectName("FfbActiveLabel")
         opt_layout.addWidget(self.lbl_ffb_auto_state)
         opt_layout.addStretch()
 
         self.btn_toggle_autoffb = QPushButton("Wstrzymaj FFB z Gry")
+        self.btn_toggle_autoffb.setObjectName("StopButton")
         self.btn_toggle_autoffb.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_autoffb.clicked.connect(self.toggle_autoffb)
         opt_layout.addWidget(self.btn_toggle_autoffb)
@@ -208,224 +337,526 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(card)
         layout.addStretch()
 
-        self.autoffb_enabled = True
+    def init_tab_radio(self):
+        """Zakładka RADIO — hostuj kanał (pobieraj muzykę z YT i wysyłaj do FS) lub słuchaj."""
+        layout = QVBoxLayout(self.tab_radio)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
 
-    def init_tab_yt(self):
-        """Zakładka integracji YouTube Music z wyborem kanału X.YZ i rolą Hosta / Odbiornika."""
-        layout = QVBoxLayout(self.tab_yt)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
-
-        # Panel wyboru kanału radiowego i roli
+        # ── Górny pasek: kanał + rola ──
         channel_card = QFrame()
         channel_card.setObjectName("Card")
         ch_layout = QHBoxLayout(channel_card)
         ch_layout.setContentsMargins(16, 12, 16, 12)
-        ch_layout.setSpacing(12)
+        ch_layout.setSpacing(10)
 
         lbl_ch_icon = QLabel("📻 KANAŁ:")
         lbl_ch_icon.setObjectName("SectionHeader")
         ch_layout.addWidget(lbl_ch_icon)
 
         self.input_channel = QLineEdit("1.00")
-        self.input_channel.setFixedWidth(75)
+        self.input_channel.setObjectName("ChannelInput")
+        self.input_channel.setFixedWidth(78)
         self.input_channel.setAlignment(Qt.AlignCenter)
-        self.input_channel.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; background-color: #11141c; border: 1px solid #2c3547; border-radius: 6px; padding: 4px;")
         self.input_channel.setInputMask("9.99")
+        self.input_channel.returnPressed.connect(self._radio_apply_channel)
         ch_layout.addWidget(self.input_channel)
 
-        self.btn_set_channel = QPushButton("Ustaw Kanał")
+        self.btn_set_channel = QPushButton("Ustaw")
         self.btn_set_channel.setObjectName("NavBtn")
         self.btn_set_channel.setCursor(Qt.PointingHandCursor)
-        self.btn_set_channel.clicked.connect(self.apply_channel_change)
+        self.btn_set_channel.clicked.connect(self._radio_apply_channel)
         ch_layout.addWidget(self.btn_set_channel)
 
-        ch_layout.addSpacing(16)
+        for freq in ["1.00", "1.50", "2.00", "3.00"]:
+            chip = QPushButton(freq)
+            chip.setObjectName("PresetChip")
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.clicked.connect(lambda checked=False, f=freq: self._radio_select_preset(f))
+            ch_layout.addWidget(chip)
 
-        self.btn_host_toggle = QPushButton("Rola: NADAJNIK (Host)")
-        self.btn_host_toggle.setObjectName("PrimaryButton")
-        self.btn_host_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_host_toggle.clicked.connect(self.toggle_host_role)
-        ch_layout.addWidget(self.btn_host_toggle)
+        ch_layout.addSpacing(14)
+
+        # Przycisk roli: HOST / CLIENT
+        self.btn_radio_mode = QPushButton("🎙️ NADAJNIK (Host)")
+        self.btn_radio_mode.setObjectName("RadioHostButton")
+        self.btn_radio_mode.setCursor(Qt.PointingHandCursor)
+        self.btn_radio_mode.clicked.connect(self._radio_toggle_mode)
+        ch_layout.addWidget(self.btn_radio_mode)
 
         ch_layout.addStretch()
 
-        self.lbl_sync_status = QLabel("Stan: Gotowy do transmisji na kanale 1.00")
-        self.lbl_sync_status.setStyleSheet("color: #94a3b8; font-weight: 600; font-size: 12px;")
-        ch_layout.addWidget(self.lbl_sync_status)
+        self.lbl_radio_status = QLabel("Gotowy — wybierz kanał i tryb")
+        self.lbl_radio_status.setObjectName("SyncStatusLabel")
+        ch_layout.addWidget(self.lbl_radio_status)
 
         layout.addWidget(channel_card)
 
-        # WebEngine Browser dla YouTube Music / Premium
-        profile_dir = os.path.expanduser("~/.local/share/MaroFFB_YT/profile")
-        os.makedirs(profile_dir, exist_ok=True)
-        self.yt_profile = QWebEngineProfile("MaroFFB_YT_Embedded", self)
-        self.yt_profile.setPersistentStoragePath(profile_dir)
-        self.yt_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        # ── Pasek stanu połączenia z modem FS ──
+        conn_card = QFrame()
+        conn_card.setObjectName("RadioConnCard")
+        conn_layout = QHBoxLayout(conn_card)
+        conn_layout.setContentsMargins(16, 8, 16, 8)
+        conn_layout.setSpacing(10)
 
-        self.yt_page = QWebEnginePage(self.yt_profile, self)
-        s = self.yt_page.settings()
-        s.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
-        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        self.lbl_radio_conn = QLabel("● SPRAWDZANIE POŁĄCZENIA Z MODEM FS...")
+        self.lbl_radio_conn.setObjectName("RadioConnLabel")
+        conn_layout.addWidget(self.lbl_radio_conn)
 
-        self.yt_browser = QWebEngineView()
-        self.yt_browser.setPage(self.yt_page)
-        self.yt_browser.load(QUrl("https://music.youtube.com/library/playlists"))
-        layout.addWidget(self.yt_browser, stretch=1)
+        conn_layout.addStretch()
 
-        # Śledzenie synchronizacji
-        self.is_channel_host = True
-        self.current_channel = "1.00"
-        self.last_synced_url = ""
-        self.last_synced_pos = -1.0
+        self.lbl_radio_track = QLabel("")
+        self.lbl_radio_track.setObjectName("RadioTrackLabel")
+        conn_layout.addWidget(self.lbl_radio_track)
 
-        # Pętla nadawcza Hosta (co 1 sekunda aktualizuje stan w FS)
-        self.host_broadcast_timer = QTimer(self)
-        self.host_broadcast_timer.setInterval(1000)
-        self.host_broadcast_timer.timeout.connect(self.auto_broadcast_if_host)
-        self.host_broadcast_timer.start()
+        layout.addWidget(conn_card)
 
-    def apply_channel_change(self):
+        # ── Główny panel: HOST = przeglądarka + zarządzanie kontami | CLIENT = info ──
+        self.radio_host_panel = QWidget()
+        self._init_radio_host_panel()
+
+        self.radio_client_panel = QWidget()
+        self._init_radio_client_panel()
+
+        # Stackujemy panele — pokazujemy odpowiedni w zależności od trybu
+        self.radio_host_panel.setVisible(True)
+        self.radio_client_panel.setVisible(False)
+
+        layout.addWidget(self.radio_host_panel, stretch=1)
+        layout.addWidget(self.radio_client_panel, stretch=1)
+
+    def _init_radio_host_panel(self):
+        """Panel HOST: przeglądarka YT Music + przyciski broadcast + zarządzanie kontami."""
+        layout = QVBoxLayout(self.radio_host_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        # Akcje hosta
+        action_card = QFrame()
+        action_card.setObjectName("Card")
+        a_layout = QHBoxLayout(action_card)
+        a_layout.setContentsMargins(14, 10, 14, 10)
+        a_layout.setSpacing(10)
+
+        self.btn_start_broadcast = QPushButton("🔊 Nadawaj Radio")
+        self.btn_start_broadcast.setObjectName("SuccessButton")
+        self.btn_start_broadcast.setCursor(Qt.PointingHandCursor)
+        self.btn_start_broadcast.clicked.connect(self._radio_start_broadcast)
+        a_layout.addWidget(self.btn_start_broadcast)
+
+        self.btn_stop_broadcast = QPushButton("⏹ Zatrzymaj Nadawanie")
+        self.btn_stop_broadcast.setObjectName("StopButton")
+        self.btn_stop_broadcast.setCursor(Qt.PointingHandCursor)
+        self.btn_stop_broadcast.setEnabled(False)
+        self.btn_stop_broadcast.clicked.connect(self._radio_stop_broadcast)
+        a_layout.addWidget(self.btn_stop_broadcast)
+
+        a_layout.addStretch()
+
+        # Zarządzanie kontami / slotami
+        lbl_accounts = QLabel("Konta YT:")
+        lbl_accounts.setObjectName("MutedLabel")
+        a_layout.addWidget(lbl_accounts)
+
+        self.combo_radio_accounts = QComboBox()
+        self.combo_radio_accounts.setMinimumWidth(160)
+        self._refresh_radio_accounts_combo()
+        a_layout.addWidget(self.combo_radio_accounts)
+
+        self.btn_add_account = QPushButton("+ Dodaj konto")
+        self.btn_add_account.setObjectName("PresetChip")
+        self.btn_add_account.setCursor(Qt.PointingHandCursor)
+        self.btn_add_account.clicked.connect(self._radio_add_account)
+        a_layout.addWidget(self.btn_add_account)
+
+        self.btn_remove_account = QPushButton("— Usuń")
+        self.btn_remove_account.setObjectName("PresetChip")
+        self.btn_remove_account.setCursor(Qt.PointingHandCursor)
+        self.btn_remove_account.clicked.connect(self._radio_remove_account)
+        a_layout.addWidget(self.btn_remove_account)
+
+        layout.addWidget(action_card)
+
+        # Przeglądarka YT Music (lub fallback)
+        if WEBENGINE_AVAILABLE:
+            # Domyślnie tworzymy przeglądarkę pierwszego slotu
+            default_slot = self.radio_engine.slots[0]
+            default_slot.create_browser()
+            self.radio_browser_container = QWidget()
+            self.radio_browser_layout = QVBoxLayout(self.radio_browser_container)
+            self.radio_browser_layout.setContentsMargins(0, 0, 0, 0)
+            if default_slot.browser is not None:
+                self.radio_browser_layout.addWidget(default_slot.browser)
+            layout.addWidget(self.radio_browser_container, stretch=1)
+        else:
+            fallback_card = QFrame()
+            fallback_card.setObjectName("Card")
+            fb_layout = QVBoxLayout(fallback_card)
+            fb_layout.setContentsMargins(24, 36, 24, 36)
+            fb_layout.setSpacing(14)
+            fb_layout.setAlignment(Qt.AlignCenter)
+
+            fb_title = QLabel("Wbudowana przeglądarka YouTube Music niedostępna")
+            fb_title.setObjectName("SectionHeader")
+            fb_title.setAlignment(Qt.AlignCenter)
+            fb_layout.addWidget(fb_title)
+
+            fb_desc = QLabel(
+                "Moduł QtWebEngineWidgets nie jest zainstalowany w bieżącym środowisku Pythona.\n"
+                "Zainstaluj pakiet 'PySide6-Addons', aby korzystać z wbudowanego odtwarzacza YT Music,\n"
+                "lub otwórz YouTube Music w zewnętrznej przeglądarce."
+            )
+            fb_desc.setAlignment(Qt.AlignCenter)
+            fb_desc.setWordWrap(True)
+            fb_layout.addWidget(fb_desc)
+
+            btn_open_ext = QPushButton("Otwórz YouTube Music w przeglądarce")
+            btn_open_ext.setObjectName("PrimaryButton")
+            btn_open_ext.setCursor(Qt.PointingHandCursor)
+            btn_open_ext.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl("https://music.youtube.com/library/playlists"))
+            )
+            fb_layout.addWidget(btn_open_ext, alignment=Qt.AlignCenter)
+            layout.addWidget(fallback_card, stretch=1)
+
+    def _init_radio_client_panel(self):
+        """Panel CLIENT: informacje o odtwarzanym utworze, synchronizacja z FS."""
+        layout = QVBoxLayout(self.radio_client_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        c_layout = QVBoxLayout(card)
+        c_layout.setContentsMargins(24, 24, 24, 24)
+        c_layout.setSpacing(18)
+
+        icon_lbl = QLabel("📻")
+        icon_lbl.setStyleSheet("font-size: 48px;")
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        c_layout.addWidget(icon_lbl)
+
+        title_lbl = QLabel("Tryb Odbiornika — Słuchasz radia z gry")
+        title_lbl.setObjectName("SectionHeader")
+        title_lbl.setAlignment(Qt.AlignCenter)
+        c_layout.addWidget(title_lbl)
+
+        self.lbl_client_channel = QLabel("Kanał: 1.00 MHz")
+        self.lbl_client_channel.setObjectName("RadioClientChannel")
+        self.lbl_client_channel.setAlignment(Qt.AlignCenter)
+        c_layout.addWidget(self.lbl_client_channel)
+
+        self.lbl_client_track = QLabel("Oczekiwanie na dane muzyczne z gry...")
+        self.lbl_client_track.setObjectName("RadioClientTrack")
+        self.lbl_client_track.setAlignment(Qt.AlignCenter)
+        self.lbl_client_track.setWordWrap(True)
+        c_layout.addWidget(self.lbl_client_track)
+
+        self.lbl_client_host = QLabel("Host: —")
+        self.lbl_client_host.setObjectName("MutedLabel")
+        self.lbl_client_host.setAlignment(Qt.AlignCenter)
+        c_layout.addWidget(self.lbl_client_host)
+
+        self.lbl_client_pos = QLabel("Pozycja: 0s")
+        self.lbl_client_pos.setObjectName("MutedLabel")
+        self.lbl_client_pos.setAlignment(Qt.AlignCenter)
+        c_layout.addWidget(self.lbl_client_pos)
+
+        c_layout.addStretch()
+        layout.addWidget(card, stretch=1)
+
+    # ── Akcje Radio ──
+
+    def _radio_select_preset(self, freq: str):
+        self.input_channel.setText(freq)
+        self._radio_apply_channel()
+
+    def _radio_apply_channel(self):
         ch = self.input_channel.text().strip()
         if ch:
             self.current_channel = ch
-            self.fs_bridge.broadcast_music("", "", 0, False, channel=self.current_channel, is_host=self.is_channel_host)
-            self.lbl_sync_status.setText(f"Przełączono na kanał: {self.current_channel} MHz")
+            role_txt = "NADAJNIK" if self.radio_mode == "HOST" else "ODBIORNIK"
+            self.lbl_radio_status.setText(f"Kanał: {self.current_channel} MHz ({role_txt})")
+            self.lbl_client_channel.setText(f"Kanał: {self.current_channel} MHz")
+            self.radio_broadcaster.send_channel_announce(
+                self.current_channel, self.radio_mode == "HOST"
+            )
+            self.append_log(f"Radio przełączone na kanał {self.current_channel} MHz ({role_txt}).")
 
-    def toggle_host_role(self):
-        self.is_channel_host = not self.is_channel_host
-        if self.is_channel_host:
-            self.btn_host_toggle.setText("Rola: NADAJNIK (Host)")
-            self.btn_host_toggle.setStyleSheet("background: #0284c7; color: white;")
-            self.lbl_sync_status.setText(f"Jesteś HOSTEM kanału {self.current_channel} (FS przesyła Twoją muzykę reszcie)")
+    def _radio_toggle_mode(self):
+        """Przełączanie między HOST a CLIENT."""
+        if self.radio_mode == "HOST":
+            # Zatrzymaj ewentualny broadcast
+            self._radio_stop_broadcast()
+            self.radio_mode = "CLIENT"
+            self.is_channel_host = False
+            self.btn_radio_mode.setText("📡 ODBIORNIK (Client)")
+            self.btn_radio_mode.setObjectName("RadioClientButton")
+            self.radio_host_panel.setVisible(False)
+            self.radio_client_panel.setVisible(True)
+            self.lbl_radio_status.setText(f"Słuchasz kanału {self.current_channel} MHz")
+            self.append_log("Radio przełączone w tryb ODBIORNIKA.")
         else:
-            self.btn_host_toggle.setText("Rola: ODBIORNIK (Słuchacz)")
-            self.btn_host_toggle.setStyleSheet("background: #202634; color: #94a3b8;")
-            self.lbl_sync_status.setText(f"Słuchasz kanału {self.current_channel} (Dźwięk leci przez radio FS)")
+            self.radio_mode = "HOST"
+            self.is_channel_host = True
+            self.btn_radio_mode.setText("🎙️ NADAJNIK (Host)")
+            self.btn_radio_mode.setObjectName("RadioHostButton")
+            self.radio_host_panel.setVisible(True)
+            self.radio_client_panel.setVisible(False)
+            self.lbl_radio_status.setText(f"Nadajesz na kanale {self.current_channel} MHz")
+            self.append_log("Radio przełączone w tryb NADAJNIKA.")
+        self._repolish(self.btn_radio_mode)
+        self._radio_apply_channel()
 
-        self.apply_channel_change()
-
-    def auto_broadcast_if_host(self):
-        """Jeśli jesteśmy hostem, automatycznie pobieramy stan YouTube i synchronizujemy co 1 sekundę z serwerem FS."""
-        if not self.is_channel_host:
+    def _radio_start_broadcast(self):
+        """Sprawdza połączenie z modem FS i rozpoczyna nadawanie."""
+        ch = self.current_channel
+        if not self.radio_engine.can_host(ch):
+            # Może kanał jest już hostowany lub brak wolnych slotów
+            if self.radio_engine.is_channel_hosted(ch):
+                self.append_log(f"BŁĄD: Kanał {ch} jest już hostowany. Zatrzymaj go najpierw.")
+            else:
+                self.append_log("BŁĄD: Brak wolnych kont YT. Dodaj konto, aby hostować kolejny kanał.")
             return
 
-        current_url = self.yt_browser.url().toString()
-        title = self.yt_browser.title().replace(" - YouTube Music", "").replace(" - YouTube", "").strip()
-        if not current_url.startswith("http"):
+        # Sprawdź połączenie z FS
+        conn = self.radio_broadcaster.check_connection()
+        if conn == self.radio_broadcaster.STATE_NO_MOD:
+            self.lbl_radio_conn.setText("● BRAK MODU FS22/FS25 — Użyj zakładki 'Instalator (FS22 & FS25)'")
+            self.lbl_radio_conn.setObjectName("RadioConnError")
+            self._repolish(self.lbl_radio_conn)
+            self.append_log("UWAGA: Nie wykryto modu MaroFFB w grze. Nadawanie mimo to rozpoczęte.")
+
+        slot = self.radio_engine.start_hosting(ch)
+        if slot is None:
+            self.append_log("BŁĄD: Nie udało się uruchomić nadawania (problem z przeglądarką).")
             return
 
-        js_code = """
-        (function() {
-            var v = document.querySelector('video');
-            if (v) {
-                return { pos: v.currentTime, playing: !v.paused };
-            }
-            return { pos: 0, playing: false };
-        })();
-        """
-        def on_video_state(res):
-            pos = 0.0
-            playing = True
-            if isinstance(res, dict):
-                pos = float(res.get("pos", 0.0))
-                playing = bool(res.get("playing", True))
+        # Pokaż przeglądarkę slotu
+        self._radio_show_slot_browser(slot)
 
-            self.fs_bridge.broadcast_music(title, current_url, pos, playing, channel=self.current_channel, is_host=True)
+        self.btn_start_broadcast.setEnabled(False)
+        self.btn_stop_broadcast.setEnabled(True)
+        self.lbl_radio_conn.setText(f"● NADAWANIE na kanale {ch} MHz")
+        self.lbl_radio_conn.setObjectName("RadioConnBroadcasting")
+        self._repolish(self.lbl_radio_conn)
+        self.append_log(f"Rozpoczęto nadawanie na kanale {ch} MHz (konto: {slot.profile_name}).")
 
-        self.yt_page.runJavaScript(js_code, on_video_state)
+    def _radio_stop_broadcast(self):
+        """Zatrzymuje nadawanie na bieżącym kanale."""
+        ch = self.current_channel
+        if self.radio_engine.is_channel_hosted(ch):
+            self.radio_engine.stop_hosting(ch)
+            self.append_log(f"Zatrzymano nadawanie na kanale {ch} MHz.")
+
+        self.btn_start_broadcast.setEnabled(True)
+        self.btn_stop_broadcast.setEnabled(False)
+        self.lbl_radio_conn.setText("● NADAWANIE ZATRZYMANE")
+        self.lbl_radio_conn.setObjectName("RadioConnLabel")
+        self._repolish(self.lbl_radio_conn)
+        self.lbl_radio_track.setText("")
+
+    def _radio_show_slot_browser(self, slot):
+        """Pokazuje przeglądarkę danego slotu w panelu hosta."""
+        if not WEBENGINE_AVAILABLE or not hasattr(self, "radio_browser_layout"):
+            return
+        # Usuń obecne widgety z kontenera
+        while self.radio_browser_layout.count():
+            item = self.radio_browser_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+
+        if slot.browser is not None:
+            self.radio_browser_layout.addWidget(slot.browser)
+
+    def _radio_add_account(self):
+        """Dodaje nowe konto YT (nowy slot z osobnym profilem przeglądarki)."""
+        idx = len(self.radio_engine.slots) + 1
+        name = f"Konto_{idx}"
+        slot = self.radio_engine.add_account(name)
+        self._refresh_radio_accounts_combo()
+        self.append_log(f"Dodano nowe konto YT: '{name}'. Możesz hostować dodatkowy kanał.")
+
+    def _radio_remove_account(self):
+        """Usuwa zaznaczone konto YT (nie można usunąć jedynego)."""
+        idx = self.combo_radio_accounts.currentIndex()
+        if idx < 0:
+            return
+        if len(self.radio_engine.slots) <= 1:
+            self.append_log("UWAGA: Nie można usunąć jedynego konta YT.")
+            return
+        name = self.radio_engine.slots[idx].profile_name
+        if self.radio_engine.remove_account(idx):
+            self._refresh_radio_accounts_combo()
+            self.append_log(f"Usunięto konto YT: '{name}'.")
+
+    def _refresh_radio_accounts_combo(self):
+        """Odświeża listę kont w combo box."""
+        self.combo_radio_accounts.clear()
+        for slot in self.radio_engine.slots:
+            status = f" [📡 {slot.channel}]" if slot.is_hosting else " [Wolne]"
+            self.combo_radio_accounts.addItem(f"{slot.profile_name}{status}")
+
+    def _radio_broadcast_tick(self):
+        """Wywoływane co 1s — cykliczne wysyłanie stanu muzyki z hosta do FS."""
+        if self.radio_mode != "HOST":
+            return
+
+        active_slot = self.radio_engine.get_active_slot()
+        if active_slot is None:
+            return
+
+        def _on_status(state: str, track: str, pos: float, playing: bool):
+            if state == self.radio_broadcaster.STATE_NO_MOD:
+                self.lbl_radio_conn.setText("● BRAK MODU FS — Muzyka nie trafia do gry")
+                self.lbl_radio_conn.setObjectName("RadioConnError")
+            elif state == self.radio_broadcaster.STATE_BROADCASTING:
+                self.lbl_radio_conn.setText(f"● NADAWANIE AKTYWNE — kanał {self.current_channel} MHz")
+                self.lbl_radio_conn.setObjectName("RadioConnBroadcasting")
+                play_sym = "▶" if playing else "⏸"
+                self.lbl_radio_track.setText(f"{play_sym} {track} [{pos:.0f}s]")
+            elif state == self.radio_broadcaster.STATE_WAITING:
+                self.lbl_radio_conn.setText("● OCZEKIWANIE NA GRĘ — Mod zainstalowany, uruchom grę")
+                self.lbl_radio_conn.setObjectName("RadioConnWaiting")
+            self._repolish(self.lbl_radio_conn)
+
+        self.radio_broadcaster.broadcast_tick(
+            active_slot, self.current_channel, on_status=_on_status
+        )
 
     def toggle_autoffb(self):
         self.autoffb_enabled = not self.autoffb_enabled
         if self.autoffb_enabled:
             self.btn_toggle_autoffb.setText("Wstrzymaj FFB z Gry")
+            self.btn_toggle_autoffb.setObjectName("StopButton")
             self.lbl_ffb_auto_state.setText("Tryb Force Feedback: ffbEngine.compute (Aktywny)")
-            self.lbl_ffb_auto_state.setStyleSheet("color: #38bdf8; font-weight: 600;")
+            self.lbl_ffb_auto_state.setObjectName("FfbActiveLabel")
+            self.append_log("Wznowiono automatyczny Force Feedback z telemetrii gry.")
         else:
             self.btn_toggle_autoffb.setText("Wznów FFB z Gry")
+            self.btn_toggle_autoffb.setObjectName("SuccessButton")
             self.lbl_ffb_auto_state.setText("Tryb Force Feedback: WSTRZYMANY")
-            self.lbl_ffb_auto_state.setStyleSheet("color: #94a3b8; font-weight: 600;")
+            self.lbl_ffb_auto_state.setObjectName("FfbPausedLabel")
             self.device_manager.stop_force()
+            self.fs_torque_bar.setValue(0)
+            self.fs_torque_bar.setFormat("0% (WSTRZYMANY)")
+            self.append_log("Wstrzymano Force Feedback z gry.")
 
-    def update_bottom_status_bar(self, connected, game_name=None):
+        self._repolish(self.btn_toggle_autoffb)
+        self._repolish(self.lbl_ffb_auto_state)
+
+    def update_bottom_status_bar(self, connected: bool, game_name: str = None):
         fs22_mod, fs25_mod = self.fs_bridge.check_installed_mods()
-        any_mod_installed = fs22_mod or fs25_mod
+        state_key = (connected, game_name, fs22_mod, fs25_mod)
+        if state_key == self._last_bottom_state:
+            return
+        self._last_bottom_state = state_key
 
+        any_mod_installed = fs22_mod or fs25_mod
         if connected:
             self.bottom_bar.setObjectName("BottomBarConnected")
-            self.lbl_bottom_status.setText(f"✓ POŁĄCZONO Z {game_name} — Mostek osEngine aktywny (< 1 ms)")
+            self.lbl_bottom_status.setText(
+                f"✓ POŁĄCZONO Z {game_name} — Mostek osEngine aktywny (< 1 ms)"
+            )
+        elif not any_mod_installed:
+            self.bottom_bar.setObjectName("BottomBarNoMod")
+            self.lbl_bottom_status.setText(
+                "● BRAK ZAINSTALOWANYCH MODÓW (FS22 / FS25) — Użyj zakładki Instalator lub 'python build.py install'"
+            )
         else:
-            if not any_mod_installed:
-                self.bottom_bar.setObjectName("BottomBarNoMod")
-                self.lbl_bottom_status.setText("● BRAK ZAINSTALOWANYCH MODÓW (Wpisz 'make add_fs22' lub 'make add')")
-            else:
-                self.bottom_bar.setObjectName("BottomBarError")
-                mod_info = []
-                if fs22_mod:
-                    mod_info.append("FS22")
-                if fs25_mod:
-                    mod_info.append("FS25")
-                installed_str = " & ".join(mod_info)
-                self.lbl_bottom_status.setText(f"✕ NIE UDAŁO SIĘ POŁĄCZYĆ — Sprawdzono: FS22, następnie FS25 (Wykryto mod dla: {installed_str}). Uruchom grę.")
+            self.bottom_bar.setObjectName("BottomBarError")
+            mod_info = []
+            if fs22_mod:
+                mod_info.append("FS22")
+            if fs25_mod:
+                mod_info.append("FS25")
+            installed_str = " & ".join(mod_info)
+            self.lbl_bottom_status.setText(
+                f"● OCZEKIWANIE NA GRĘ — Wykryto mod: {installed_str}. Uruchom grę i wsiądź do pojazdu."
+            )
 
-        self.bottom_bar.setStyle(self.bottom_bar.style())
+        self._repolish(self.bottom_bar)
 
     def read_telemetry_loop(self):
         connected, data = self.fs_bridge.poll_telemetry()
 
         if connected and data:
-            game = self.fs_bridge.active_game or "FS"
-            self.lbl_conn_indicator.setText(f"● POŁĄCZONO: {game}")
-            self.lbl_conn_indicator.setObjectName("UdpStatusOnline")
-            self.lbl_conn_indicator.setStyle(self.lbl_conn_indicator.style())
+            game = self.fs_bridge.active_game or "FS22"
+            if self._last_conn_state != (True, game):
+                self._last_conn_state = (True, game)
+                self.lbl_conn_indicator.setText(f"● POŁĄCZONO: {game}")
+                self.lbl_conn_indicator.setObjectName("UdpStatusOnline")
+                self._repolish(self.lbl_conn_indicator)
+                self.append_log(f"Połączono z telemetrią gry {game}.")
 
             self.update_bottom_status_bar(True, game)
 
-            speed = data.get("speed", 0.0)
-            rpm = data.get("rpm", 0)
-            gear = data.get("gear", 0)
-            phys = data.get("physGear", 0)
-            splitter = data.get("splitter", 0)
-            slip = data.get("slip", 0.0)
+            speed = float(data.get("speed", 0.0))
+            rpm = int(float(data.get("rpm", 0)))
+            gear = int(data.get("gear", 0))
+            phys = int(data.get("physGear", 0))
+            splitter = int(data.get("splitter", 0))
+            slip = float(data.get("slip", 0.0))
+            steer = float(data.get("steer", 0.0))
+            mass = float(data.get("mass", 0.0))
 
             self.val_fs_speed.setText(f"{speed:.1f} km/h")
             self.val_fs_rpm.setText(f"{rpm} RPM")
-            self.val_fs_gear.setText(f"Bieg {gear}" if gear > 0 else "Luz (Neutral)")
+            self.val_fs_gear.setText(f"Bieg {gear}" if gear > 0 else "Luz (N)")
             self.val_fs_splitter.setText(f"+{splitter}")
             self.val_fs_phys.setText(f"Pozycja {phys}" if phys > 0 else "Neutral (N)")
             self.val_fs_slip.setText(f"{slip * 100:.1f} %")
+            self.val_fs_steer.setText(f"{steer:+.2f}")
+            self.val_fs_mass.setText(f"{mass:.1f} t")
 
             # Przeliczenie FFB przez silnik ffbEngine i wysłanie przez osEngine
             if self.autoffb_enabled and not self.sim_timer.isActive():
                 calculated_force = self.physics_engine.compute(data)
                 self.device_manager.send_constant_force(calculated_force)
+                pct = int((abs(calculated_force) / 32767.0) * 100)
+                self.fs_torque_bar.setValue(pct)
+                self.fs_torque_bar.setFormat(f"{pct}% ({calculated_force:+d})")
 
-            # Obsługa synchronizacji muzyki multiplayer co do 1 sekundy
-            if getattr(self, "auto_sync_enabled", False):
-                music_url = data.get("musicUrl", "")
+            # Synchronizacja muzyki w trybie ODBIORNIKA (gdy nie jesteśmy hostem)
+            if not self.is_channel_host:
+                music_url = str(data.get("musicUrl", "") or "")
                 music_pos = float(data.get("musicPos", 0.0))
-                music_track = data.get("musicTrack", "")
-                music_sender = data.get("musicSender", "")
+                music_track = str(data.get("musicTrack", "") or "")
+                music_sender = str(data.get("musicSender") or data.get("musicHost") or "Host")
                 music_playing = bool(data.get("musicPlaying", False))
+                music_channel = str(data.get("channel", "") or "")
 
-                if music_url and music_url.startswith("http"):
-                    # Jeśli inny gracz zmienił utwór
-                    if music_url != self.last_synced_url:
-                        self.last_synced_url = music_url
-                        self.last_synced_pos = music_pos
-                        self.yt_browser.load(QUrl(music_url))
-                        self.lbl_sync_status.setText(f"♪ Gracz '{music_sender}' włączył: {music_track}")
-                    else:
-                        # Synchronizacja czasu utworu (co do 1 sekundy)
-                        if abs(music_pos - self.last_synced_pos) >= 1.0:
+                # Zaktualizuj etykiety w panelu klienta
+                if music_track:
+                    self.lbl_client_track.setText(f"♪ {music_track}")
+                if music_sender:
+                    self.lbl_client_host.setText(f"Host: {music_sender}")
+                if music_pos > 0:
+                    self.lbl_client_pos.setText(f"Pozycja: {music_pos:.0f}s")
+                if music_channel:
+                    self.lbl_client_channel.setText(f"Kanał: {music_channel} MHz")
+
+                # Synchronizuj przez przeglądarkę klienta (jeśli dostępna)
+                if music_url.startswith("http"):
+                    client_slot = self.radio_engine.slots[0] if self.radio_engine.slots else None
+                    if client_slot is not None:
+                        if client_slot.browser is None:
+                            client_slot.create_browser()
+
+                        if music_url != self.last_synced_url:
+                            self.last_synced_url = music_url
+                            self.last_synced_pos = music_pos
+                            if client_slot.browser is not None:
+                                client_slot.browser.load(QUrl(music_url))
+                        elif abs(music_pos - self.last_synced_pos) >= 1.0:
                             self.last_synced_pos = music_pos
                             js_sync = f"""
                             (function() {{
                                 var v = document.querySelector('video');
                                 if (v) {{
-                                    if (Math.abs(v.currentTime - {music_pos}) > 1.2) {{
-                                        v.currentTime = {music_pos};
+                                    if (Math.abs(v.currentTime - {music_pos:.2f}) > 1.5) {{
+                                        v.currentTime = {music_pos:.2f};
                                     }}
                                     if ({'true' if music_playing else 'false'}) {{
                                         if (v.paused) v.play();
@@ -435,22 +866,26 @@ class FFBMainWindow(QMainWindow):
                                 }}
                             }})();
                             """
-                            self.yt_page.runJavaScript(js_sync)
-                            self.lbl_sync_status.setText(f"♪ Wspólne Radio ({music_sender}): {music_track} [{music_pos:.0f}s]")
+                            if client_slot.page is not None:
+                                client_slot.page.runJavaScript(js_sync)
         else:
-            self.lbl_conn_indicator.setText("● ROZŁĄCZONO")
-            self.lbl_conn_indicator.setObjectName("UdpStatusOffline")
-            self.lbl_conn_indicator.setStyle(self.lbl_conn_indicator.style())
+            if self._last_conn_state != (False, None):
+                self._last_conn_state = (False, None)
+                self.lbl_conn_indicator.setText("● OCZEKIWANIE NA GRĘ")
+                self.lbl_conn_indicator.setObjectName("UdpStatusOffline")
+                self._repolish(self.lbl_conn_indicator)
+                self.fs_torque_bar.setValue(0)
+                self.fs_torque_bar.setFormat("0% (0)")
             self.update_bottom_status_bar(False)
 
     def init_tab_terrain(self):
         main_tab_layout = QHBoxLayout(self.tab_terrain)
         main_tab_layout.setContentsMargins(16, 16, 16, 16)
-        main_tab_layout.setSpacing(18)
+        main_tab_layout.setSpacing(16)
 
         left_panel = QFrame()
         left_panel.setObjectName("Card")
-        left_panel.setFixedWidth(290)
+        left_panel.setFixedWidth(300)
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(14, 14, 14, 14)
         left_layout.setSpacing(10)
@@ -464,20 +899,19 @@ class FFBMainWindow(QMainWindow):
 
         self.presets_data = [
             {"title": "1. Ciągnik na zaoranym polu", "terrain": "field", "speed": 12},
-            {"title": "2. Ciągnik z kosiarką na łące (Grass)", "terrain": "grass", "speed": 18},
+            {"title": "2. Ciągnik z kosiarką na łące", "terrain": "grass", "speed": 18},
             {"title": "3. Tir z naczepą na autostradzie", "terrain": "asphalt", "speed": 90},
             {"title": "4. Tir na żwirowni (Gravel)", "terrain": "gravel", "speed": 40},
             {"title": "5. Tir na błotnistym polu", "terrain": "field", "speed": 15},
-            {"title": "6. Auto terenowe (4x4 Gravel)", "terrain": "gravel", "speed": 35},
-            {"title": "7. Osobówka w trasie ekspresowej", "terrain": "asphalt", "speed": 130},
+            {"title": "6. Auto terenowe (4x4 Szuter)", "terrain": "gravel", "speed": 35},
+            {"title": "7. Osobówka na trasie ekspresowej", "terrain": "asphalt", "speed": 130},
             {"title": "8. Osobówka na drodze szutrowej", "terrain": "gravel", "speed": 65},
             {"title": "9. Kombajn podczas koszenia trawy", "terrain": "grass", "speed": 8},
             {"title": "10. Ciężki pług na glinie", "terrain": "field", "speed": 10},
         ]
 
         for p in self.presets_data:
-            item = QListWidgetItem(p["title"])
-            self.preset_list.addItem(item)
+            self.preset_list.addItem(QListWidgetItem(p["title"]))
 
         self.preset_list.currentRowChanged.connect(self.on_preset_selected)
         left_layout.addWidget(self.preset_list)
@@ -489,7 +923,7 @@ class FFBMainWindow(QMainWindow):
         right_layout.setContentsMargins(20, 18, 20, 18)
         right_layout.setSpacing(16)
 
-        lbl_config_title = QLabel("Konfiguracja ffbEngine (terrain/grass.py, field.py itd.)")
+        lbl_config_title = QLabel("Konfiguracja Symulatora Terenu (ffbEngine)")
         lbl_config_title.setObjectName("SectionHeader")
         right_layout.addWidget(lbl_config_title)
 
@@ -498,8 +932,8 @@ class FFBMainWindow(QMainWindow):
 
         grid.addWidget(QLabel("Moduł nawierzchni:"), 0, 0)
         self.combo_terrain_module = QComboBox()
-        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
         self.combo_terrain_module.addItem("Zaorane pole (field.py)", "field")
+        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
         self.combo_terrain_module.addItem("Gładki asfalt (asphalt.py)", "asphalt")
         self.combo_terrain_module.addItem("Szuter / Żwir (gravel.py)", "gravel")
         self.combo_terrain_module.currentIndexChanged.connect(self.on_terrain_module_changed)
@@ -515,31 +949,30 @@ class FFBMainWindow(QMainWindow):
 
         self.lbl_speed_val = QLabel("30 km/h")
         self.lbl_speed_val.setObjectName("ValueBadge")
-        self.lbl_speed_val.setFixedWidth(80)
+        self.lbl_speed_val.setFixedWidth(86)
         self.lbl_speed_val.setAlignment(Qt.AlignCenter)
         speed_row.addWidget(self.lbl_speed_val)
         grid.addLayout(speed_row, 1, 1)
 
         right_layout.addLayout(grid)
 
-        # Telemetria HUD
         hud_card = QFrame()
         hud_card.setObjectName("SimDisplay")
         hud_layout = QGridLayout(hud_card)
         hud_layout.setContentsMargins(14, 12, 14, 12)
         hud_layout.setSpacing(14)
 
-        lbl_hud1 = QLabel("Generowany Opór (ffbEngine)")
+        lbl_hud1 = QLabel("Generowany Opór")
         lbl_hud1.setObjectName("SimMetricTitle")
         self.val_hud_resistance = QLabel("0.0 N")
         self.val_hud_resistance.setObjectName("SimMetricValue")
 
-        lbl_hud2 = QLabel("Aktywna Klasa Nawierzchni")
+        lbl_hud2 = QLabel("Klasa Nawierzchni")
         lbl_hud2.setObjectName("SimMetricTitle")
-        self.val_hud_class = QLabel("FieldTerrain")
+        self.val_hud_class = QLabel(self.physics_engine.active_terrain.__class__.__name__)
         self.val_hud_class.setObjectName("SimMetricValue")
 
-        lbl_hud3 = QLabel("Sygnał wyjściowy osEngine")
+        lbl_hud3 = QLabel("Sygnał osEngine")
         lbl_hud3.setObjectName("SimMetricTitle")
         self.val_hud_evdev = QLabel("0")
         self.val_hud_evdev.setObjectName("SimMetricValue")
@@ -552,6 +985,13 @@ class FFBMainWindow(QMainWindow):
         hud_layout.addWidget(self.val_hud_evdev, 1, 2)
 
         right_layout.addWidget(hud_card)
+
+        self.terrain_torque_bar = QProgressBar()
+        self.terrain_torque_bar.setObjectName("TorqueBar")
+        self.terrain_torque_bar.setRange(0, 100)
+        self.terrain_torque_bar.setValue(0)
+        self.terrain_torque_bar.setFormat("Obciążenie symulacji: 0%")
+        right_layout.addWidget(self.terrain_torque_bar)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(12)
@@ -598,79 +1038,61 @@ class FFBMainWindow(QMainWindow):
             self.stop_terrain_simulation()
         else:
             self.sim_timer.start()
-            self.btn_toggle_sim.setText("Symulacja AKTYWNA (Kliknij by wstrzymać)")
+            self.btn_toggle_sim.setText("Symulacja AKTYWNA (Wstrzymaj)")
+            self.btn_toggle_sim.setObjectName("SuccessButton")
+            self._repolish(self.btn_toggle_sim)
+            self.append_log("Uruchomiono ręczną symulację terenu.")
 
     def stop_terrain_simulation(self):
-        self.sim_timer.stop()
+        if self.sim_timer.isActive():
+            self.sim_timer.stop()
+            self.append_log("Zatrzymano symulację terenu.")
         self.btn_toggle_sim.setText("Uruchom Symulację Terenu")
+        self.btn_toggle_sim.setObjectName("PrimaryButton")
+        self._repolish(self.btn_toggle_sim)
         self.device_manager.stop_force()
         self.val_hud_resistance.setText("0.0 N")
         self.val_hud_evdev.setText("0")
+        self.terrain_torque_bar.setValue(0)
+        self.terrain_torque_bar.setFormat("Obciążenie symulacji: 0%")
 
     def update_terrain_simulation(self):
         dummy_telemetry = {
             "speed": self.manual_sim_speed,
             "rpm": 1600.0,
             "slip": 0.05,
-            "mass": 4.5
+            "mass": 4.5,
+            "steer": 0.0,
         }
         force = self.physics_engine.compute(dummy_telemetry, dt=0.02)
         self.device_manager.send_constant_force(force)
 
-        self.val_hud_resistance.setText(f"{abs(force) / 400:.1f} N")
-        self.val_hud_evdev.setText(str(force))
+        self.val_hud_resistance.setText(f"{abs(force) / 400.0:.1f} N")
+        self.val_hud_evdev.setText(f"{force:+d}")
+        pct = int((abs(force) / 32767.0) * 100)
+        self.terrain_torque_bar.setValue(pct)
+        self.terrain_torque_bar.setFormat(f"Obciążenie symulacji: {pct}%")
 
     def init_tab_constant(self):
         layout = QVBoxLayout(self.tab_constant)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(16)
-
-        dev_card = QFrame()
-        dev_card.setObjectName("Card")
-        dev_layout = QVBoxLayout(dev_card)
-        dev_layout.setContentsMargins(18, 16, 18, 16)
-        dev_layout.setSpacing(12)
-
-        dev_title = QLabel("Wybór urządzenia wejściowego (osEngine)")
-        dev_title.setObjectName("SectionHeader")
-        dev_layout.addWidget(dev_title)
-
-        dev_row = QHBoxLayout()
-        dev_row.setSpacing(12)
-
-        self.device_combo = QComboBox()
-        self.device_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        dev_row.addWidget(self.device_combo, stretch=1)
-
-        self.btn_refresh = QPushButton("Odśwież")
-        self.btn_refresh.setCursor(Qt.PointingHandCursor)
-        self.btn_refresh.clicked.connect(self.refresh_devices)
-        dev_row.addWidget(self.btn_refresh)
-
-        self.btn_connect = QPushButton("Połącz")
-        self.btn_connect.setCursor(Qt.PointingHandCursor)
-        self.btn_connect.setObjectName("PrimaryButton")
-        self.btn_connect.clicked.connect(self.toggle_connection)
-        dev_row.addWidget(self.btn_connect)
-
-        dev_layout.addLayout(dev_row)
-        layout.addWidget(dev_card)
 
         force_card = QFrame()
         force_card.setObjectName("Card")
         force_layout = QVBoxLayout(force_card)
-        force_layout.setContentsMargins(18, 16, 18, 16)
-        force_layout.setSpacing(16)
+        force_layout.setContentsMargins(20, 18, 20, 18)
+        force_layout.setSpacing(18)
 
-        force_title = QLabel("Stała siła oporu / centrowania (Constant Force)")
+        force_title = QLabel("Stała Siła Oporu / Test Silnika FFB (Constant Force)")
         force_title.setObjectName("SectionHeader")
         force_layout.addWidget(force_title)
 
         slider_row = QHBoxLayout()
-        slider_row.setSpacing(16)
+        slider_row.setSpacing(14)
 
         lbl_min = QLabel("-100% (Lewo)")
-        lbl_min.setStyleSheet("color: #64748b; font-weight: 600;")
+        lbl_min.setObjectName("MutedLabel")
         slider_row.addWidget(lbl_min)
 
         self.slider_force = QSlider(Qt.Horizontal)
@@ -682,27 +1104,34 @@ class FFBMainWindow(QMainWindow):
         slider_row.addWidget(self.slider_force, stretch=1)
 
         lbl_max = QLabel("+100% (Prawo)")
-        lbl_max.setStyleSheet("color: #64748b; font-weight: 600;")
+        lbl_max.setObjectName("MutedLabel")
         slider_row.addWidget(lbl_max)
 
         self.lbl_value_badge = QLabel("0 %  (0)")
         self.lbl_value_badge.setObjectName("ValueBadge")
-        self.lbl_value_badge.setFixedWidth(130)
+        self.lbl_value_badge.setFixedWidth(135)
         self.lbl_value_badge.setAlignment(Qt.AlignCenter)
         slider_row.addWidget(self.lbl_value_badge)
 
         force_layout.addLayout(slider_row)
 
+        self.direct_torque_bar = QProgressBar()
+        self.direct_torque_bar.setObjectName("TorqueBar")
+        self.direct_torque_bar.setRange(0, 100)
+        self.direct_torque_bar.setValue(0)
+        self.direct_torque_bar.setFormat("Siła bezpośrednia: 0%")
+        force_layout.addWidget(self.direct_torque_bar)
+
         presets_row = QHBoxLayout()
         presets_row.setSpacing(8)
         preset_lbl = QLabel("Szybkie nastawy:")
-        preset_lbl.setStyleSheet("color: #64748b; font-size: 12px;")
+        preset_lbl.setObjectName("MutedLabel")
         presets_row.addWidget(preset_lbl)
 
         for val in [-75, -50, -25, 0, 25, 50, 75]:
-            btn = QPushButton(f"{val}%")
+            btn = QPushButton(f"{val:+d}%" if val != 0 else "0%")
+            btn.setObjectName("PresetChip")
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(28)
             btn.clicked.connect(lambda checked=False, v=val: self.slider_force.setValue(v))
             presets_row.addWidget(btn)
 
@@ -737,59 +1166,329 @@ class FFBMainWindow(QMainWindow):
 
     def init_tab_profiles(self):
         layout = QVBoxLayout(self.tab_profiles)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(16)
 
         card = QFrame()
         card.setObjectName("Card")
         c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(18, 16, 18, 16)
-        c_layout.setSpacing(14)
+        c_layout.setContentsMargins(20, 18, 20, 18)
+        c_layout.setSpacing(16)
 
-        title = QLabel("Profile symulatora & Efekty dynamiczne (ffbEngine Gain)")
+        header_row = QHBoxLayout()
+        title = QLabel("Profile Symulatora & Strojenie Sił (ffbEngine)")
         title.setObjectName("SectionHeader")
-        c_layout.addWidget(title)
+        header_row.addWidget(title)
+        header_row.addStretch()
+
+        for label, g, v, c in [
+            ("Ciągnik / Pole", 120, 135, 90),
+            ("Ciężarówka / Trasa", 95, 85, 130),
+            ("Domyślny 100%", 100, 100, 100),
+        ]:
+            btn = QPushButton(label)
+            btn.setObjectName("PresetChip")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda checked=False, gg=g, vv=v, cc=c, ll=label: self._apply_profile_preset(ll, gg, vv, cc))
+            header_row.addWidget(btn)
+
+        c_layout.addLayout(header_row)
 
         grid = QGridLayout()
-        grid.setSpacing(12)
+        grid.setSpacing(14)
 
-        grid.addWidget(QLabel("Maksymalny kąt obrotu (st.):"), 0, 0)
-        combo_deg = QComboBox()
-        combo_deg.addItems(["900°", "1080°", "540°", "360°"])
-        grid.addWidget(combo_deg, 0, 1)
+        grid.addWidget(QLabel("Maksymalny kąt obrotu kierownicy:"), 0, 0)
+        self.combo_deg = QComboBox()
+        self.combo_deg.addItems(["900°", "1080°", "720°", "540°", "360°"])
+        self.combo_deg.currentTextChanged.connect(
+            lambda txt: self.append_log(f"Wybrano profil kąta obrotu: {txt}")
+        )
+        grid.addWidget(self.combo_deg, 0, 1, 1, 2)
 
+        # Ogólne wzmocnienie FFB
         grid.addWidget(QLabel("Ogólne wzmocnienie FFB:"), 1, 0)
-        slider_gain = QSlider(Qt.Horizontal)
-        slider_gain.setRange(0, 200)
-        slider_gain.setValue(100)
-        slider_gain.valueChanged.connect(lambda v: setattr(self.physics_engine, "overall_gain", v / 100.0))
-        grid.addWidget(slider_gain, 1, 1)
+        self.slider_gain = QSlider(Qt.Horizontal)
+        self.slider_gain.setRange(0, 200)
+        self.slider_gain.setValue(100)
+        self.lbl_gain_badge = QLabel("100 %")
+        self.lbl_gain_badge.setObjectName("ValueBadge")
+        self.lbl_gain_badge.setFixedWidth(78)
+        self.lbl_gain_badge.setAlignment(Qt.AlignCenter)
+        self.slider_gain.valueChanged.connect(self._on_overall_gain_changed)
+        grid.addWidget(self.slider_gain, 1, 1)
+        grid.addWidget(self.lbl_gain_badge, 1, 2)
 
+        # Wibracje silnika (Engine RPM)
         grid.addWidget(QLabel("Wibracje silnika (Engine RPM):"), 2, 0)
-        slider_vibe = QSlider(Qt.Horizontal)
-        slider_vibe.setRange(0, 200)
-        slider_vibe.setValue(100)
-        slider_vibe.valueChanged.connect(lambda v: setattr(self.physics_engine, "engine_vibration_gain", v / 100.0))
-        grid.addWidget(slider_vibe, 2, 1)
+        self.slider_vibe = QSlider(Qt.Horizontal)
+        self.slider_vibe.setRange(0, 200)
+        self.slider_vibe.setValue(100)
+        self.lbl_vibe_badge = QLabel("100 %")
+        self.lbl_vibe_badge.setObjectName("ValueBadge")
+        self.lbl_vibe_badge.setFixedWidth(78)
+        self.lbl_vibe_badge.setAlignment(Qt.AlignCenter)
+        self.slider_vibe.valueChanged.connect(self._on_vibe_gain_changed)
+        grid.addWidget(self.slider_vibe, 2, 1)
+        grid.addWidget(self.lbl_vibe_badge, 2, 2)
+
+        # Samocentrowanie i opór skrętu
+        grid.addWidget(QLabel("Samocentrowanie / Opór skrętu:"), 3, 0)
+        self.slider_centering = QSlider(Qt.Horizontal)
+        self.slider_centering.setRange(0, 200)
+        self.slider_centering.setValue(100)
+        self.lbl_centering_badge = QLabel("100 %")
+        self.lbl_centering_badge.setObjectName("ValueBadge")
+        self.lbl_centering_badge.setFixedWidth(78)
+        self.lbl_centering_badge.setAlignment(Qt.AlignCenter)
+        self.slider_centering.valueChanged.connect(self._on_centering_gain_changed)
+        grid.addWidget(self.slider_centering, 3, 1)
+        grid.addWidget(self.lbl_centering_badge, 3, 2)
 
         c_layout.addLayout(grid)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+        self.lbl_profile_status = QLabel("Profil gotowy — zmiany możesz zapisać lokalnie.")
+        self.lbl_profile_status.setObjectName("MutedLabel")
+        action_row.addWidget(self.lbl_profile_status, stretch=1)
+
+        btn_reset_prof = QPushButton("Resetuj (100%)")
+        btn_reset_prof.setCursor(Qt.PointingHandCursor)
+        btn_reset_prof.clicked.connect(lambda: self._apply_profile_preset("Domyślny 100%", 100, 100, 100))
+        action_row.addWidget(btn_reset_prof)
+
+        btn_save_prof = QPushButton("💾 Zapisz Profil")
+        btn_save_prof.setObjectName("PrimaryButton")
+        btn_save_prof.setCursor(Qt.PointingHandCursor)
+        btn_save_prof.clicked.connect(self._save_user_profile)
+        action_row.addWidget(btn_save_prof)
+
+        c_layout.addLayout(action_row)
         layout.addWidget(card)
         layout.addStretch()
 
+    def _on_overall_gain_changed(self, value: int):
+        self.physics_engine.overall_gain = value / 100.0
+        self.lbl_gain_badge.setText(f"{value} %")
+        self.device_manager.set_gain(min(100, value))
+
+    def _on_vibe_gain_changed(self, value: int):
+        self.physics_engine.engine_vibration_gain = value / 100.0
+        self.lbl_vibe_badge.setText(f"{value} %")
+
+    def _on_centering_gain_changed(self, value: int):
+        self.physics_engine.centering_gain = value / 100.0
+        self.lbl_centering_badge.setText(f"{value} %")
+        self.device_manager.set_autocenter(min(100, int(value * 0.5)))
+
+    def _apply_profile_preset(self, name: str, gain: int, vibe: int, centering: int):
+        self.slider_gain.setValue(gain)
+        self.slider_vibe.setValue(vibe)
+        self.slider_centering.setValue(centering)
+        self.append_log(f"Zastosowano profil '{name}' (Gain: {gain}%, RPM: {vibe}%, Centr: {centering}%).")
+
+    def _get_profile_path(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "maroffb_profiles.json")
+
+    def _save_user_profile(self):
+        payload = {
+            "deg": self.combo_deg.currentText(),
+            "gain": self.slider_gain.value(),
+            "vibe": self.slider_vibe.value(),
+            "centering": self.slider_centering.value(),
+            "channel": self.current_channel,
+        }
+        try:
+            with open(self._get_profile_path(), "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
+            self.lbl_profile_status.setText("✓ Zapisano profil lokalnie (maroffb_profiles.json).")
+            self.append_log("Zapisano ustawienia profilu do maroffb_profiles.json.")
+        except Exception as exc:
+            self.lbl_profile_status.setText(f"Błąd zapisu: {exc}")
+
+    def _load_user_profile(self):
+        path = self._get_profile_path()
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "deg" in data:
+                idx = self.combo_deg.findText(str(data["deg"]))
+                if idx >= 0:
+                    self.combo_deg.setCurrentIndex(idx)
+            if "gain" in data:
+                self.slider_gain.setValue(int(data["gain"]))
+            if "vibe" in data:
+                self.slider_vibe.setValue(int(data["vibe"]))
+            if "centering" in data:
+                self.slider_centering.setValue(int(data["centering"]))
+            if "channel" in data and hasattr(self, "input_channel"):
+                self.current_channel = str(data["channel"])
+                self.input_channel.setText(self.current_channel)
+            self.lbl_profile_status.setText("✓ Wczytano zapisany profil.")
+        except Exception:
+            pass
+
+    def init_tab_installer(self):
+        layout = QVBoxLayout(self.tab_installer)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(14)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        c_layout = QVBoxLayout(card)
+        c_layout.setContentsMargins(20, 18, 20, 18)
+        c_layout.setSpacing(12)
+
+        top_row = QHBoxLayout()
+        header = QLabel("Wykryte Instalacje Farming Simulator 22 & 25")
+        header.setObjectName("SectionHeader")
+        top_row.addWidget(header)
+        top_row.addStretch()
+
+        btn_scan = QPushButton("🔍 Skanuj ponownie")
+        btn_scan.setCursor(Qt.PointingHandCursor)
+        btn_scan.clicked.connect(self._scan_games)
+        top_row.addWidget(btn_scan)
+
+        btn_manual = QPushButton("📁 Dodaj folder gry...")
+        btn_manual.setCursor(Qt.PointingHandCursor)
+        btn_manual.clicked.connect(self._add_manual_game)
+        top_row.addWidget(btn_manual)
+        c_layout.addLayout(top_row)
+
+        self.list_games = QListWidget()
+        self.list_games.setMinimumHeight(210)
+        c_layout.addWidget(self.list_games)
+
+        self.prog_install = QProgressBar()
+        self.prog_install.setRange(0, 100)
+        self.prog_install.setValue(0)
+        c_layout.addWidget(self.prog_install)
+
+        self.lbl_install_status = QLabel("Gotowy do instalacji modów FS22 i FS25.")
+        self.lbl_install_status.setObjectName("SyncStatusLabel")
+        c_layout.addWidget(self.lbl_install_status)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        btn_install_sel = QPushButton("⬇️ Zainstaluj / Aktualizuj wybrany")
+        btn_install_sel.setObjectName("PrimaryButton")
+        btn_install_sel.setCursor(Qt.PointingHandCursor)
+        btn_install_sel.clicked.connect(self._install_selected_game)
+        btn_row.addWidget(btn_install_sel)
+
+        btn_install_all = QPushButton("🚀 Zainstaluj we wszystkich (FS22 & FS25)")
+        btn_install_all.setObjectName("SuccessButton")
+        btn_install_all.setCursor(Qt.PointingHandCursor)
+        btn_install_all.clicked.connect(self._install_all_games)
+        btn_row.addWidget(btn_install_all)
+
+        btn_uninstall = QPushButton("🗑️ Odinstaluj wybrany")
+        btn_uninstall.setObjectName("StopButton")
+        btn_uninstall.setCursor(Qt.PointingHandCursor)
+        btn_uninstall.clicked.connect(self._uninstall_selected_game)
+        btn_row.addWidget(btn_uninstall)
+
+        c_layout.addLayout(btn_row)
+        layout.addWidget(card, stretch=1)
+
+    def _scan_games(self):
+        self._discovered_games = self.game_discovery.scan()
+        self._refresh_games_list()
+
+    def _refresh_games_list(self):
+        self.list_games.clear()
+        if not self._discovered_games:
+            self.list_games.addItem("Nie znaleziono instalacji FS22/FS25. Użyj 'Dodaj folder gry...'.")
+            return
+        for entry in self._discovered_games:
+            installed = self.mod_installer.is_installed(entry)
+            ver = self.mod_installer.get_installed_version(entry) if installed else None
+            badge = f"✓ Zainstalowano (v{ver})" if installed and ver else ("✓ Zainstalowano" if installed else "○ Brak moda")
+            item = QListWidgetItem(f"[{entry.game_id}] {entry.platform_label}  |  {badge}  —  {entry.mods_dir}")
+            self.list_games.addItem(item)
+        if self.list_games.count() > 0:
+            self.list_games.setCurrentRow(0)
+
+    def _add_manual_game(self):
+        folder = QFileDialog.getExistingDirectory(self, "Wybierz katalog danych gry (z folderem mods/)")
+        if not folder:
+            return
+        game_id = "FS25" if "2025" in folder or "25" in os.path.basename(folder) else "FS22"
+        entry = self.game_discovery.add_manual(game_id, folder)
+        self._discovered_games.append(entry)
+        self._refresh_games_list()
+        self.append_log(f"Dodano ręcznie {entry.game_id}: {entry.mods_dir}")
+
+    def _install_selected_game(self):
+        idx = self.list_games.currentRow()
+        if idx < 0 or idx >= len(self._discovered_games):
+            return
+        entry = self._discovered_games[idx]
+        self.mod_installer.progress_cb = lambda p, m: (self.prog_install.setValue(p), self.lbl_install_status.setText(m))
+        res = self.mod_installer.install(entry)
+        self.lbl_install_status.setText(res.message)
+        self.append_log(f"[{entry.game_id}] {res.message}")
+        self._refresh_games_list()
+        self._last_bottom_state = None
+        self.update_bottom_status_bar(False)
+
+    def _install_all_games(self):
+        if not self._discovered_games:
+            self.lbl_install_status.setText("Brak wykrytych instalacji do zainstalowania.")
+            return
+        self.mod_installer.progress_cb = lambda p, m: (self.prog_install.setValue(p), self.lbl_install_status.setText(m))
+        for entry in self._discovered_games:
+            res = self.mod_installer.install(entry)
+            self.append_log(f"[{entry.game_id}] {res.message}")
+        self.lbl_install_status.setText(f"Zakończono instalację dla {len(self._discovered_games)} wykrytych instalacji.")
+        self._refresh_games_list()
+        self._last_bottom_state = None
+        self.update_bottom_status_bar(False)
+
+    def _uninstall_selected_game(self):
+        idx = self.list_games.currentRow()
+        if idx < 0 or idx >= len(self._discovered_games):
+            return
+        entry = self._discovered_games[idx]
+        res = self.mod_installer.uninstall(entry)
+        self.prog_install.setValue(100 if res.status == InstallStatus.REMOVED else 0)
+        self.lbl_install_status.setText(res.message)
+        self.append_log(f"[{entry.game_id}] {res.message}")
+        self._refresh_games_list()
+        self._last_bottom_state = None
+        self.update_bottom_status_bar(False)
+
     def init_tab_diagnostics(self):
         layout = QVBoxLayout(self.tab_diagnostics)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(14)
 
         card = QFrame()
         card.setObjectName("Card")
         c_layout = QVBoxLayout(card)
         c_layout.setContentsMargins(18, 16, 18, 16)
-        c_layout.setSpacing(10)
+        c_layout.setSpacing(12)
 
-        title = QLabel("Raport możliwości urządzenia")
+        top_row = QHBoxLayout()
+        title = QLabel("Diagnostyka Sprzętu & Dziennik Zdarzeń")
         title.setObjectName("SectionHeader")
-        c_layout.addWidget(title)
+        top_row.addWidget(title)
+        top_row.addStretch()
+
+        btn_refresh_diag = QPushButton("Odśwież raport")
+        btn_refresh_diag.setCursor(Qt.PointingHandCursor)
+        btn_refresh_diag.clicked.connect(lambda: self.update_diagnostics(self.device_combo.currentData()))
+        top_row.addWidget(btn_refresh_diag)
+
+        btn_clear_log = QPushButton("Wyczyść logi")
+        btn_clear_log.setCursor(Qt.PointingHandCursor)
+        btn_clear_log.clicked.connect(self.clear_logs)
+        top_row.addWidget(btn_clear_log)
+        c_layout.addLayout(top_row)
 
         self.console_info = QTextEdit()
         self.console_info.setObjectName("InfoConsole")
@@ -797,6 +1496,17 @@ class FFBMainWindow(QMainWindow):
         c_layout.addWidget(self.console_info)
 
         layout.addWidget(card)
+
+    def append_log(self, message: str):
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.log_history.append(f"[{ts}] {message}")
+        if len(self.log_history) > 150:
+            self.log_history = self.log_history[-150:]
+        self.update_diagnostics(self.device_combo.currentData() if hasattr(self, "device_combo") else None)
+
+    def clear_logs(self):
+        self.log_history.clear()
+        self.update_diagnostics(self.device_combo.currentData())
 
     def load_stylesheet(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -820,71 +1530,132 @@ class FFBMainWindow(QMainWindow):
         self.device_combo.clear()
         devices = self.device_manager.list_ffb_devices()
 
+        if not getattr(self.device_manager, "available", True):
+            err = getattr(self.device_manager, "init_error", "Brak wsparcia")
+            self.device_combo.addItem(f"Niedostępne ({err})", None)
+            self.update_diagnostics(None)
+            return
+
         if not devices:
             self.device_combo.addItem("Nie znaleziono urządzeń wejściowych", None)
+            self.update_diagnostics(None)
             return
 
         ff_index = -1
         for idx, (path, name, has_ff) in enumerate(devices):
-            prefix = "[FFB] " if has_ff else ""
+            prefix = "[FFB] " if has_ff else "[HID] "
             self.device_combo.addItem(f"{prefix}{name} ({path})", path)
             if has_ff and ff_index == -1:
                 ff_index = idx
 
-        if ff_index >= 0:
-            self.device_combo.setCurrentIndex(ff_index)
-            self.update_diagnostics(devices[ff_index][0])
+        target_idx = ff_index if ff_index >= 0 else 0
+        self.device_combo.setCurrentIndex(target_idx)
+        self.update_diagnostics(devices[target_idx][0])
 
     def update_diagnostics(self, path):
-        # Aktualizacja logu diagnostycznego
+        if not hasattr(self, "console_info"):
+            return
+
+        caps = self.device_manager.get_device_capabilities()
+        fs22_mod, fs25_mod = self.fs_bridge.check_installed_mods()
+        effects = ", ".join(caps.get("supported_effects", [])) or "Brak / Niepołączono"
+        init_err = getattr(self.device_manager, "init_error", "")
+
         lines = [
-            f"Menedżer urządzeń: {self.device_manager.__class__.__name__}",
-            f"Ścieżka urządzenia: {path}",
-            f"Mostek FS: {self.fs_bridge.__class__.__name__}",
-            f"Dostępne moduły terenu: {list(self.physics_engine.terrains.keys())}",
-            "-" * 40,
+            "=== RAPORT SYSTEMOWY MAROFFB ===",
+            f"Menedżer urządzeń : {self.device_manager.__class__.__name__}",
+            f"Backend dostępny  : {'TAK' if caps.get('available') else 'NIE (' + init_err + ')'}",
+            f"Wybrana ścieżka   : {path or 'Brak'}",
+            f"Połączone urządz. : {caps.get('name')} (Slottów efektów: {caps.get('ff_effects_count')})",
+            f"Wspierane EV_FF   : {effects}",
+            f"Mostek FS         : {self.fs_bridge.__class__.__name__} (UDP:{self.fs_bridge.udp_port})",
+            f"Zainstalowane mody: FS22={'TAK' if fs22_mod else 'NIE'}, FS25={'TAK' if fs25_mod else 'NIE'}",
+            f"Moduły terenu     : {', '.join(self.physics_engine.terrains.keys())}",
+            "-" * 54,
+            "=== DZIENNIK ZDARZEŃ ===",
         ]
+        lines.extend(self.log_history or ["Brak zarejestrowanych zdarzeń."])
         self.console_info.setText("\n".join(lines))
 
+    def _set_wheel_connected_ui(self, connected: bool, dev_name: str = ""):
+        if connected:
+            self.btn_connect.setText("Rozłącz")
+            self.btn_connect.setObjectName("StopButton")
+            self.lbl_wheel_pill.setText(f"● KIEROWNICA: {dev_name}")
+            self.lbl_wheel_pill.setProperty("connected", "true")
+            self.lbl_bottom_wheel.setText(f"Kierownica: {dev_name}")
+            self.lbl_bottom_wheel.setProperty("connected", "true")
+        else:
+            self.btn_connect.setText("Połącz")
+            self.btn_connect.setObjectName("PrimaryButton")
+            self.lbl_wheel_pill.setText("● KIEROWNICA: ROZŁĄCZONA")
+            self.lbl_wheel_pill.setProperty("connected", "false")
+            self.lbl_bottom_wheel.setText("Kierownica: Odłączona")
+            self.lbl_bottom_wheel.setProperty("connected", "false")
+
+        self._repolish(self.btn_connect)
+        self._repolish(self.lbl_wheel_pill)
+        self._repolish(self.lbl_bottom_wheel)
+
     def toggle_connection(self):
-        if getattr(self.device_manager, "device", None) or getattr(self.device_manager, "is_active", False):
+        if getattr(self.device_manager, "device", None):
             self.stop_terrain_simulation()
             self.device_manager.close()
-            self.btn_connect.setText("Połącz")
+            self._set_wheel_connected_ui(False)
+            self.append_log("Rozłączono kierownicę FFB.")
         else:
             path = self.device_combo.currentData()
             if not path:
+                self.append_log("BŁĄD: Nie wybrano poprawnego urządzenia wejściowego.")
                 return
             ok, msg = self.device_manager.open_device(path)
             if ok:
-                self.btn_connect.setText("Rozłącz")
-                self.update_diagnostics(path)
+                dev_name = getattr(self.device_manager, "device_name", path)
+                self._set_wheel_connected_ui(True, dev_name)
+                self.append_log(msg)
+            else:
+                self._set_wheel_connected_ui(False)
+                self.append_log(f"BŁĄD POŁĄCZENIA: {msg}")
+                self.tabs.setCurrentWidget(self.tab_diagnostics)
 
     def on_slider_changed(self, value):
         evdev_level = int((value / 100.0) * 32767)
         sign = "+" if value > 0 else ""
         self.lbl_value_badge.setText(f"{sign}{value} %  ({evdev_level})")
+        self.direct_torque_bar.setValue(abs(value))
+        self.direct_torque_bar.setFormat(f"Siła bezpośrednia: {sign}{value}% ({evdev_level})")
 
-        if getattr(self.device_manager, "is_active", False) and not self.sim_timer.isActive() and not self.autoffb_enabled:
+        if getattr(self.device_manager, "is_active", False) and not self.sim_timer.isActive():
             self.apply_force()
 
     def apply_force(self):
         percent = self.slider_force.value()
         level = int((percent / 100.0) * 32767)
-        self.device_manager.send_constant_force(level)
+        ok = self.device_manager.send_constant_force(level)
+        if not ok:
+            self.append_log("UWAGA: Aby wysłać stałą siłę, najpierw połącz kierownicę FFB.")
 
     def stop_force(self):
         self.device_manager.stop_force()
         self.slider_force.setValue(0)
+        self.direct_torque_bar.setValue(0)
+        self.direct_torque_bar.setFormat("Siła bezpośrednia: 0%")
 
     def closeEvent(self, event):
+        self.telemetry_timer.stop()
+        self.host_broadcast_timer.stop()
         self.stop_terrain_simulation()
         self.device_manager.close()
         self.fs_bridge.close()
+        # Wyczyść wszystkie zasoby przeglądarek radiowych (RadioEngine)
+        self.radio_engine.cleanup_all()
         super().closeEvent(event)
 
 
 def main():
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess"
+    )
     app = QApplication(sys.argv)
     window = FFBMainWindow()
     window.show()

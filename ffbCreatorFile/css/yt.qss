@@ -1,9 +1,9 @@
-/* YT Playlist & Music Player Theme */
-QMainWindow {
+/* YT Playlist & Music Player Theme (Scoped to YTWindow & YT Tab) */
+QMainWindow#YTWindow {
     background-color: #0c0e14;
 }
 
-QWidget#CentralWidget {
+QWidget#YTCentralWidget {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #090a0f, stop:1 #131722);
 }
 

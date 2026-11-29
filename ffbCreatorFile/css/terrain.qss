@@ -1,25 +1,25 @@
 /* Lists & Presets */
 QListWidget#PresetList {
-    background-color: #11141c;
-    border: 1px solid #262e3d;
-    border-radius: 8px;
+    background-color: #0d111a;
+    border: 1px solid #202a3d;
+    border-radius: 10px;
     padding: 6px;
     color: #e2e8f0;
     outline: none;
 }
 
 QListWidget#PresetList::item {
-    background-color: #171b26;
-    border: 1px solid #222a38;
-    border-radius: 6px;
-    padding: 10px 12px;
+    background-color: #151b28;
+    border: 1px solid #212a3d;
+    border-radius: 7px;
+    padding: 9px 12px;
     margin-bottom: 5px;
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 12px;
+    font-weight: 600;
 }
 
 QListWidget#PresetList::item:hover {
-    background-color: #202738;
+    background-color: #1d2638;
     border-color: #38bdf8;
     color: #ffffff;
 }
@@ -33,9 +33,9 @@ QListWidget#PresetList::item:selected {
 
 /* Simulation HUD Display */
 QFrame#SimDisplay {
-    background-color: #0b0d13;
-    border: 1px solid #1e2636;
-    border-radius: 8px;
+    background-color: #0b0f17;
+    border: 1px solid #1e283b;
+    border-radius: 10px;
     padding: 12px;
 }
 
@@ -43,13 +43,13 @@ QLabel#SimMetricTitle {
     color: #64748b;
     font-size: 11px;
     text-transform: uppercase;
-    font-weight: 600;
-    letter-spacing: 0.5px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
 }
 
 QLabel#SimMetricValue {
     color: #38bdf8;
     font-size: 18px;
     font-weight: 800;
-    font-family: monospace;
+    font-family: "JetBrains Mono", "Fira Code", monospace;
 }

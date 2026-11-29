@@ -3,6 +3,7 @@ import sys
 import os
 
 from PySide6.QtCore import QUrl, Qt
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -15,14 +16,23 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QSplitter,
-    QLineEdit
+    QLineEdit,
 )
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import (
-    QWebEngineProfile,
-    QWebEnginePage,
-    QWebEngineSettings
-)
+
+try:
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWebEngineCore import (
+        QWebEngineProfile,
+        QWebEnginePage,
+        QWebEngineSettings,
+    )
+    WEBENGINE_AVAILABLE = True
+except ImportError:
+    QWebEngineView = None  # type: ignore
+    QWebEngineProfile = None  # type: ignore
+    QWebEnginePage = None  # type: ignore
+    QWebEngineSettings = None  # type: ignore
+    WEBENGINE_AVAILABLE = False
 
 
 class YTPlaylistApp(QMainWindow):
@@ -33,34 +43,43 @@ class YTPlaylistApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("YTWindow")
         self.setWindowTitle("YT Playlist & Music Player — Premium Edition")
         self.resize(1180, 760)
         self.setMinimumSize(900, 600)
 
-        # Trwały profil przeglądarki (przechowuje cookies, login Google/YouTube Premium)
-        profile_dir = os.path.expanduser("~/.local/share/MaroFFB_YT/profile")
-        os.makedirs(profile_dir, exist_ok=True)
-        self.profile = QWebEngineProfile("MaroFFB_YT_Profile", self)
-        self.profile.setPersistentStoragePath(profile_dir)
-        self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        self.browser = None
+        self.web_page = None
+        self.profile = None
 
-        # Ustawienia strony i multimediów
-        self.web_page = QWebEnginePage(self.profile, self)
-        settings = self.web_page.settings()
-        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
+        if WEBENGINE_AVAILABLE:
+            profile_dir = os.path.expanduser("~/.local/share/MaroFFB_YT/profile")
+            self.profile = QWebEngineProfile("MaroFFB_YT_Profile", self)
+            try:
+                os.makedirs(profile_dir, exist_ok=True)
+                self.profile.setPersistentStoragePath(profile_dir)
+                self.profile.setPersistentCookiesPolicy(
+                    QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+                )
+            except OSError:
+                pass
+
+            self.web_page = QWebEnginePage(self.profile, self)
+            settings = self.web_page.settings()
+            settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
 
         self.init_ui()
         self.load_stylesheet()
 
-        # Domyślny start: YouTube Music Library / Playlisty
-        self.go_yt_music_playlists()
+        if WEBENGINE_AVAILABLE:
+            self.go_yt_music_playlists()
 
     def init_ui(self):
         central_widget = QWidget()
-        central_widget.setObjectName("CentralWidget")
+        central_widget.setObjectName("YTCentralWidget")
         self.setCentralWidget(central_widget)
 
         main_layout = QVBoxLayout(central_widget)
@@ -106,7 +125,7 @@ class YTPlaylistApp(QMainWindow):
 
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("Wklej link do playlisty lub wideo YouTube...")
-        self.url_input.setFixedHeight(30)
+        self.url_input.setFixedHeight(32)
         self.url_input.setFixedWidth(280)
         self.url_input.returnPressed.connect(self.load_custom_url)
         header_layout.addWidget(self.url_input)
@@ -123,7 +142,6 @@ class YTPlaylistApp(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(1)
 
-        # Lewy panel: Skróty i kategorie
         sidebar_frame = QFrame()
         sidebar_frame.setObjectName("SidebarCard")
         sidebar_layout = QVBoxLayout(sidebar_frame)
@@ -131,7 +149,7 @@ class YTPlaylistApp(QMainWindow):
         sidebar_layout.setSpacing(10)
 
         lbl_side = QLabel("Szybka Nawigacja")
-        lbl_side.setStyleSheet("color: #ef4444; font-weight: 700; font-size: 11px; text-transform: uppercase;")
+        lbl_side.setObjectName("SectionHeader")
         sidebar_layout.addWidget(lbl_side)
 
         self.quick_list = QListWidget()
@@ -147,8 +165,7 @@ class YTPlaylistApp(QMainWindow):
         ]
 
         for title, _ in self.nav_items:
-            item = QListWidgetItem(title)
-            self.quick_list.addItem(item)
+            self.quick_list.addItem(QListWidgetItem(title))
 
         self.quick_list.currentRowChanged.connect(self.on_quick_nav_selected)
         sidebar_layout.addWidget(self.quick_list)
@@ -161,12 +178,25 @@ class YTPlaylistApp(QMainWindow):
         sidebar_frame.setFixedWidth(240)
         splitter.addWidget(sidebar_frame)
 
-        # Prawy panel: Silnik przeglądarki WebEngine
-        self.browser = QWebEngineView()
-        self.browser.setPage(self.web_page)
-        self.browser.titleChanged.connect(self.on_title_changed)
-        self.browser.urlChanged.connect(self.on_url_changed)
-        splitter.addWidget(self.browser)
+        if WEBENGINE_AVAILABLE:
+            self.browser = QWebEngineView()
+            self.browser.setPage(self.web_page)
+            self.browser.titleChanged.connect(self.on_title_changed)
+            self.browser.urlChanged.connect(self.on_url_changed)
+            splitter.addWidget(self.browser)
+        else:
+            fallback = QFrame()
+            fallback.setObjectName("SidebarCard")
+            fb_layout = QVBoxLayout(fallback)
+            fb_layout.setAlignment(Qt.AlignCenter)
+            fb_lbl = QLabel(
+                "Moduł QtWebEngineWidgets nie jest zainstalowany.\n"
+                "Zainstaluj PySide6-Addons lub użyj przycisku powyżej, aby otworzyć link w przeglądarce."
+            )
+            fb_lbl.setAlignment(Qt.AlignCenter)
+            fb_lbl.setWordWrap(True)
+            fb_layout.addWidget(fb_lbl)
+            splitter.addWidget(fallback)
 
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -187,19 +217,25 @@ class YTPlaylistApp(QMainWindow):
         btn_back = QPushButton("◀")
         btn_back.setObjectName("NavBtn")
         btn_back.setFixedWidth(36)
-        btn_back.clicked.connect(self.browser.back)
+        btn_back.setEnabled(WEBENGINE_AVAILABLE)
+        if self.browser:
+            btn_back.clicked.connect(self.browser.back)
         player_layout.addWidget(btn_back)
 
         btn_forward = QPushButton("▶")
         btn_forward.setObjectName("NavBtn")
         btn_forward.setFixedWidth(36)
-        btn_forward.clicked.connect(self.browser.forward)
+        btn_forward.setEnabled(WEBENGINE_AVAILABLE)
+        if self.browser:
+            btn_forward.clicked.connect(self.browser.forward)
         player_layout.addWidget(btn_forward)
 
         btn_reload = QPushButton("⟳")
         btn_reload.setObjectName("NavBtn")
         btn_reload.setFixedWidth(36)
-        btn_reload.clicked.connect(self.browser.reload)
+        btn_reload.setEnabled(WEBENGINE_AVAILABLE)
+        if self.browser:
+            btn_reload.clicked.connect(self.browser.reload)
         player_layout.addWidget(btn_reload)
 
         main_layout.addWidget(player_bar)
@@ -211,19 +247,25 @@ class YTPlaylistApp(QMainWindow):
             with open(css_path, "r", encoding="utf-8") as f:
                 self.setStyleSheet(f.read())
 
+    def _open_url(self, url_str: str):
+        qurl = QUrl(url_str)
+        if self.browser is not None:
+            self.browser.load(qurl)
+        else:
+            QDesktopServices.openUrl(qurl)
+
     def go_yt_music_playlists(self):
-        self.browser.load(QUrl("https://music.youtube.com/library/playlists"))
+        self._open_url("https://music.youtube.com/library/playlists")
 
     def go_yt_regular_playlists(self):
-        self.browser.load(QUrl("https://www.youtube.com/feed/library"))
+        self._open_url("https://www.youtube.com/feed/library")
 
     def go_login(self):
-        self.browser.load(QUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
+        self._open_url("https://accounts.google.com/ServiceLogin?service=youtube")
 
     def on_quick_nav_selected(self, index):
         if 0 <= index < len(self.nav_items):
-            url = self.nav_items[index][1]
-            self.browser.load(QUrl(url))
+            self._open_url(self.nav_items[index][1])
 
     def load_custom_url(self):
         raw = self.url_input.text().strip()
@@ -231,7 +273,7 @@ class YTPlaylistApp(QMainWindow):
             return
         if not raw.startswith("http://") and not raw.startswith("https://"):
             raw = "https://" + raw
-        self.browser.load(QUrl(raw))
+        self._open_url(raw)
 
     def on_title_changed(self, title):
         clean_title = title.replace(" - YouTube Music", "").replace(" - YouTube", "")
@@ -240,10 +282,19 @@ class YTPlaylistApp(QMainWindow):
     def on_url_changed(self, qurl):
         self.url_input.setText(qurl.toString())
 
+    def closeEvent(self, event):
+        if self.browser is not None:
+            self.browser.setPage(None)
+        if self.web_page is not None:
+            self.web_page.deleteLater()
+            self.web_page = None
+        super().closeEvent(event)
+
 
 def main():
-    # Flagi przyspieszające renderowanie audio/wideo w QtWebEngine
-    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess"
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess"
+    )
     app = QApplication(sys.argv)
     window = YTPlaylistApp()
     window.show()

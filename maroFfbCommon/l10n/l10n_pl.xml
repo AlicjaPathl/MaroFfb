@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<l10n>
+    <texts>
+        <text name="input_MARO_GEAR_1" text="MaroFFB Bieg 1 / D"/>
+        <text name="input_MARO_GEAR_2" text="MaroFFB Bieg 2 / N"/>
+        <text name="input_MARO_GEAR_3" text="MaroFFB Bieg 3 / R"/>
+        <text name="input_MARO_GEAR_4" text="MaroFFB Bieg 4"/>
+        <text name="input_MARO_GEAR_5" text="MaroFFB Bieg 5"/>
+        <text name="input_MARO_GEAR_6" text="MaroFFB Bieg 6"/>
+        <text name="input_MARO_GEAR_7" text="MaroFFB Bieg 7"/>
+        <text name="input_MARO_GEAR_8" text="MaroFFB Bieg 8"/>
+
+        <text name="input_MARO_SHIFT_UP" text="MaroFFB Splitter UP (+6)"/>
+        <text name="input_MARO_SHIFT_DOWN" text="MaroFFB Splitter DOWN (-6)"/>
+        <text name="input_MARO_OPEN_MENU" text="MaroFFB Szybki Podgląd"/>
+
+        <text name="maroffb_settings_header" text="MaroFFB — Shifter, Telemetria &amp; Radio"/>
+        <text name="maroffb_opt_shifter_title" text="Fizyczny Shifter i Splitter"/>
+        <text name="maroffb_opt_shifter_tooltip" text="Włącza obsługę fizycznego shiftera (1-8) oraz zakresów splittera +0/+6/+12/+18."/>
+        <text name="maroffb_opt_auto_dnr_title" text="Tryb Automatu D / N / R"/>
+        <text name="maroffb_opt_auto_dnr_tooltip" text="W skrzyni automatycznej: Bieg 1 = Jazda (D), Bieg 2 = Luz (N), Bieg 3 = Wsteczny (R)."/>
+        <text name="maroffb_opt_splitter_title" text="Zakres Splittera"/>
+        <text name="maroffb_opt_splitter_tooltip" text="Aktualny zakres biegów shiftera (+0, +6, +12, +18)."/>
+        <text name="maroffb_opt_telemetry_title" text="Mostek Telemetrii FFB (&lt; 1 ms)"/>
+        <text name="maroffb_opt_telemetry_tooltip" text="Eksportuje prędkość, obroty RPM, uślizg i kąt skrętu do aplikacji MaroFFB Studio."/>
+        <text name="maroffb_opt_hud_title" text="Wskaźnik HUD w grze"/>
+        <text name="maroffb_opt_hud_tooltip" text="Wyświetla splitter, fizyczny bieg i kanał radia w prawym dolnym rogu ekranu."/>
+        <text name="maroffb_opt_channel_title" text="Częstotliwość Kanału Radia"/>
+        <text name="maroffb_opt_channel_tooltip" text="Wspólny kanał radiowy multiplayer (X.YZ MHz) synchronizowany z YT Music."/>
+        <text name="maroffb_opt_radio_role_title" text="Rola Radia (Nadajnik / Odbiornik)"/>
+        <text name="maroffb_opt_radio_role_tooltip" text="Wybierz czy nadajesz muzykę innym graczom, czy słuchasz kanału."/>
+        <text name="maroffb_role_listener" text="Odbiornik"/>
+        <text name="maroffb_role_host" text="Nadajnik (Host)"/>
+    </texts>
+</l10n>

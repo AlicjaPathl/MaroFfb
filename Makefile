@@ -1,24 +1,51 @@
 BUILD_DIR = build
-MODS_DEST_FS22 = /home/neon/Desktop/FS22 Mody
+COMMON_SRC = maroFfbCommon
+PORT_FS22_DIR = portFs/fs22
+PORT_FS25_DIR = portFs/fs25
 
-SRC_MAROFFB_FS22 = maroFfbFS22SRC
-TARGET_MAROFFB_FS22 = $(BUILD_DIR)/maroffb_fs22/FS22_maroFfb.zip
+include $(PORT_FS22_DIR)/port.mk
+include $(PORT_FS25_DIR)/port.mk
 
-.PHONY: all clean maroffb_fs22 add_fs22
+COMMON_FILES := $(shell find $(COMMON_SRC) -type f 2>/dev/null)
+FS22_PORT_FILES := $(shell find $(PORT_FS22_DIR) -type f ! -name "port.mk" 2>/dev/null)
+FS25_PORT_FILES := $(shell find $(PORT_FS25_DIR) -type f ! -name "port.mk" 2>/dev/null)
 
-all: maroffb_fs22
+.PHONY: all clean fs22 fs25 maroffb maroffb_fs22 maroffb_fs25 add add_fs22 add_fs25 check
 
-maroffb_fs22: $(TARGET_MAROFFB_FS22)
+all: fs22 fs25
 
-$(TARGET_MAROFFB_FS22): $(shell find $(SRC_MAROFFB_FS22) -type f 2>/dev/null)
-	@mkdir -p $(BUILD_DIR)/maroffb_fs22
-	@echo "Building $@ from $(SRC_MAROFFB_FS22)..."
-	@python3 -c "import os, zipfile; src = '$(SRC_MAROFFB_FS22)'; target = '$(TARGET_MAROFFB_FS22)'; os.makedirs(os.path.dirname(target), exist_ok=True); z = zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED); [z.write(os.path.join(r, f), os.path.relpath(os.path.join(r, f), src)) for r, d, fs in os.walk(src) for f in fs]; z.close(); print('Archive created:', target)"
+fs22: $(PORT_FS22_ZIP)
+maroffb_fs22: fs22
 
-add_fs22: maroffb_fs22
+fs25: $(PORT_FS25_ZIP)
+maroffb_fs25: fs25
+maroffb: fs25
+
+$(PORT_FS22_ZIP): $(COMMON_FILES) $(FS22_PORT_FILES)
+	@echo "Building $@ (common + $(PORT_FS22_DIR))..."
+	@python3 -c "import os, zipfile; common='$(COMMON_SRC)'; port='$(PORT_FS22_DIR)'; target='$@'; os.makedirs(os.path.dirname(target), exist_ok=True); files={}; [files.update({os.path.relpath(os.path.join(r,f), common): os.path.join(r,f)}) for r,_,fs in os.walk(common) for f in fs]; [files.update({os.path.relpath(os.path.join(r,f), port): os.path.join(r,f)}) for r,_,fs in os.walk(port) for f in fs if f != 'port.mk']; z=zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED); [z.write(src, rel) for rel, src in sorted(files.items())]; z.close(); print('Archive created:', target)"
+
+$(PORT_FS25_ZIP): $(COMMON_FILES) $(FS25_PORT_FILES)
+	@echo "Building $@ (common + $(PORT_FS25_DIR))..."
+	@python3 -c "import os, zipfile; common='$(COMMON_SRC)'; port='$(PORT_FS25_DIR)'; target='$@'; os.makedirs(os.path.dirname(target), exist_ok=True); files={}; [files.update({os.path.relpath(os.path.join(r,f), common): os.path.join(r,f)}) for r,_,fs in os.walk(common) for f in fs]; [files.update({os.path.relpath(os.path.join(r,f), port): os.path.join(r,f)}) for r,_,fs in os.walk(port) for f in fs if f != 'port.mk']; z=zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED); [z.write(src, rel) for rel, src in sorted(files.items())]; z.close(); print('Archive created:', target)"
+
+add_fs22: fs22
 	@mkdir -p "$(MODS_DEST_FS22)"
-	@cp -v "$(TARGET_MAROFFB_FS22)" "$(MODS_DEST_FS22)/"
+	@cp -v "$(PORT_FS22_ZIP)" "$(MODS_DEST_FS22)/"
 	@echo "FS22 mod successfully copied to $(MODS_DEST_FS22)/"
+
+add_fs25: fs25
+	@mkdir -p "$(MODS_DEST_FS25)"
+	@cp -v "$(PORT_FS25_ZIP)" "$(MODS_DEST_FS25)/"
+	@echo "FS25 mod successfully copied to $(MODS_DEST_FS25)/"
+
+add: add_fs25
+
+check:
+	@python3 build.py check
+	@luac -p $(COMMON_SRC)/scripts/*.lua $(PORT_FS22_DIR)/scripts/*.lua $(PORT_FS25_DIR)/scripts/*.lua
+	@xmllint --noout $(COMMON_SRC)/l10n/*.xml $(PORT_FS22_DIR)/modDesc.xml $(PORT_FS25_DIR)/modDesc.xml
+	@echo "All syntax checks passed!"
 
 clean:
 	rm -rf $(BUILD_DIR)

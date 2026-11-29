@@ -1,31 +1,41 @@
 /* Bottom Status Bar States */
 QFrame#BottomBarDefault {
-    background-color: #0b0d13;
-    border-top: 2px solid #1a202c;
-    padding: 10px 16px;
+    background-color: #090c12;
+    border-top: 2px solid #1e293b;
+    padding: 8px 18px;
 }
 
 QFrame#BottomBarNoMod {
-    background-color: #050608;
-    border-top: 3px solid #1f242e;
-    padding: 10px 16px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1f1606, stop:1 #2d2009);
+    border-top: 2px solid #f59e0b;
+    padding: 8px 18px;
 }
 
 QFrame#BottomBarError {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #450a0a, stop:1 #7f1d1d);
-    border-top: 3px solid #ef4444;
-    padding: 10px 16px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #350a0f, stop:1 #58111a);
+    border-top: 2px solid #ef4444;
+    padding: 8px 18px;
 }
 
 QFrame#BottomBarConnected {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #064e3b, stop:1 #065f46);
-    border-top: 3px solid #10b981;
-    padding: 10px 16px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #053328, stop:1 #064e3b);
+    border-top: 2px solid #10b981;
+    padding: 8px 18px;
 }
 
 QLabel#BottomBarText {
-    color: #ffffff;
-    font-size: 13px;
+    color: #f8fafc;
+    font-size: 12px;
     font-weight: 700;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
+}
+
+QLabel#BottomBarWheel {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#BottomBarWheel[connected="true"] {
+    color: #34d399;
 }

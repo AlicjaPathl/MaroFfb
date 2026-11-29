@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<l10n>
+    <texts>
+        <text name="input_MARO_GEAR_1" text="MaroFFB Gear 1 / D"/>
+        <text name="input_MARO_GEAR_2" text="MaroFFB Gear 2 / N"/>
+        <text name="input_MARO_GEAR_3" text="MaroFFB Gear 3 / R"/>
+        <text name="input_MARO_GEAR_4" text="MaroFFB Gear 4"/>
+        <text name="input_MARO_GEAR_5" text="MaroFFB Gear 5"/>
+        <text name="input_MARO_GEAR_6" text="MaroFFB Gear 6"/>
+        <text name="input_MARO_GEAR_7" text="MaroFFB Gear 7"/>
+        <text name="input_MARO_GEAR_8" text="MaroFFB Gear 8"/>
+
+        <text name="input_MARO_SHIFT_UP" text="MaroFFB Splitter UP (+6)"/>
+        <text name="input_MARO_SHIFT_DOWN" text="MaroFFB Splitter DOWN (-6)"/>
+        <text name="input_MARO_OPEN_MENU" text="MaroFFB Quick Info Overlay"/>
+
+        <text name="maroffb_settings_header" text="MaroFFB — Shifter, Telemetry &amp; Radio"/>
+        <text name="maroffb_opt_shifter_title" text="Physical Shifter &amp; Splitter"/>
+        <text name="maroffb_opt_shifter_tooltip" text="Enables physical H-shifter gear mapping and +0/+6/+12/+18 splitter ranges."/>
+        <text name="maroffb_opt_auto_dnr_title" text="Automatic Mode D / N / R"/>
+        <text name="maroffb_opt_auto_dnr_tooltip" text="In automatic transmission mode: Gear 1 = Drive, Gear 2 = Neutral, Gear 3 = Reverse."/>
+        <text name="maroffb_opt_splitter_title" text="Default Splitter Range"/>
+        <text name="maroffb_opt_splitter_tooltip" text="Active shifter range offset (+0, +6, +12, +18)."/>
+        <text name="maroffb_opt_telemetry_title" text="FFB Telemetry Bridge (&lt; 1 ms)"/>
+        <text name="maroffb_opt_telemetry_tooltip" text="Exports real-time speed, RPM, slip and steering angle to MaroFFB Studio."/>
+        <text name="maroffb_opt_hud_title" text="In-Game HUD Indicator"/>
+        <text name="maroffb_opt_hud_tooltip" text="Displays current splitter, physical gear and radio channel in the bottom-right corner."/>
+        <text name="maroffb_opt_channel_title" text="Radio Channel Frequency"/>
+        <text name="maroffb_opt_channel_tooltip" text="Shared multiplayer radio channel (X.YZ MHz) synced with YT Music."/>
+        <text name="maroffb_opt_radio_role_title" text="Radio Role (Host / Listener)"/>
+        <text name="maroffb_opt_radio_role_tooltip" text="Choose whether this game broadcasts or receives channel playback state."/>
+        <text name="maroffb_role_listener" text="Listener"/>
+        <text name="maroffb_role_host" text="Host (Transmitter)"/>
+    </texts>
+</l10n>

@@ -1,6 +1,6 @@
 --
 -- MaroMusicSyncEvent.lua
--- Synchronizes channel frequency (X.YZ), track name, audio URL/stream, position, and play state in FS22
+-- Shared multiplayer radio channel sync event (FS22 & FS25)
 --
 
 MaroMusicSyncEvent = {}
@@ -35,17 +35,16 @@ function MaroMusicSyncEvent:readStream(streamId, connection)
 end
 
 function MaroMusicSyncEvent:writeStream(streamId, connection)
-    streamWriteString(streamId, self.channel)
-    streamWriteString(streamId, self.trackName)
-    streamWriteString(streamId, self.streamUrl)
-    streamWriteFloat32(streamId, self.trackPositionSec)
-    streamWriteBool(streamId, self.isPlaying)
-    streamWriteString(streamId, self.hostPlayerName)
+    streamWriteString(streamId, self.channel or "1.00")
+    streamWriteString(streamId, self.trackName or "")
+    streamWriteString(streamId, self.streamUrl or "")
+    streamWriteFloat32(streamId, self.trackPositionSec or 0)
+    streamWriteBool(streamId, self.isPlaying and true or false)
+    streamWriteString(streamId, self.hostPlayerName or "")
 end
 
 function MaroMusicSyncEvent:run(connection)
-    -- If executed on server, broadcast to all other players
-    if not connection:getIsServer() then
+    if not connection:getIsServer() and g_server ~= nil then
         g_server:broadcastEvent(
             MaroMusicSyncEvent.new(self.channel, self.trackName, self.streamUrl, self.trackPositionSec, self.isPlaying, self.hostPlayerName),
             nil,
@@ -53,19 +52,18 @@ function MaroMusicSyncEvent:run(connection)
         )
     end
 
-    -- Process on local client
     if MaroFFB ~= nil then
         MaroFFB.onChannelSyncReceived(self.channel, self.trackName, self.streamUrl, self.trackPositionSec, self.isPlaying, self.hostPlayerName)
     end
 end
 
 function MaroMusicSyncEvent.sendEvent(channel, trackName, streamUrl, trackPositionSec, isPlaying, hostPlayerName)
-    if g_client ~= nil then
-        g_client:getServerConnection():sendEvent(
+    if g_server ~= nil then
+        g_server:broadcastEvent(
             MaroMusicSyncEvent.new(channel, trackName, streamUrl, trackPositionSec, isPlaying, hostPlayerName)
         )
-    elseif g_server ~= nil then
-        g_server:broadcastEvent(
+    elseif g_client ~= nil then
+        g_client:getServerConnection():sendEvent(
             MaroMusicSyncEvent.new(channel, trackName, streamUrl, trackPositionSec, isPlaying, hostPlayerName)
         )
     end

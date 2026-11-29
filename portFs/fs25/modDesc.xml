@@ -1,20 +1,22 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
-<modDesc descVersion="63">
+<modDesc descVersion="92">
     <author>Maro &amp; Antigravity</author>
     <version>1.0.0.0</version>
     <title>
-        <en>MaroFFB - Advanced Shifter &amp; Force Feedback Bridge</en>
-        <pl>MaroFFB - Zaawansowany Shifter &amp; Mostek Force Feedback</pl>
+        <en>MaroFFB - Advanced Shifter &amp; Force Feedback Bridge (FS25)</en>
+        <pl>MaroFFB - Zaawansowany Shifter &amp; Mostek Force Feedback (FS25)</pl>
     </title>
     <description>
-        <en><![CDATA[MaroFFB for FS22 combines 18-gear shifter range extensions (+0, +6, +12, +18), Automatic D/N/R hardware shifting, and ultra low-latency telemetry streaming for direct FFB steering wheels.]]></en>
-        <pl><![CDATA[MaroFFB dla FS22 łączy rozszerzenie biegów (+0, +6, +12, +18), obsługę trybów D/N/R dla skrzyń automatycznych na fizycznym shifterze oraz ultraniskie opóźnienie telemetrii dla kierownic z Force Feedback.]]></pl>
+        <en><![CDATA[MaroFFB for FS25 combines 18-gear shifter range extensions (+0, +6, +12, +18), Automatic D/N/R hardware shifting, ESC Settings menu integration, and ultra low-latency telemetry streaming for direct FFB steering wheels.]]></en>
+        <pl><![CDATA[MaroFFB dla FS25 łączy rozszerzenie biegów (+0, +6, +12, +18), obsługę trybów D/N/R dla skrzyń automatycznych, ustawienia moda w zakładce pod ESC oraz ultraniskie opóźnienie telemetrii dla kierownic z Force Feedback.]]></pl>
     </description>
     <multiplayer supported="true"/>
     <iconFilename>icon_maroffb.dds</iconFilename>
 
     <extraSourceFiles>
+        <sourceFile filename="scripts/maroFfbPort.lua" />
         <sourceFile filename="scripts/MaroMusicSyncEvent.lua" />
+        <sourceFile filename="scripts/maroFfbSettings.lua" />
         <sourceFile filename="scripts/maroFfbRegister.lua" />
     </extraSourceFiles>
 

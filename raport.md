@@ -1,71 +1,35 @@
-# Raport Projektu: maroFfb & ffbGui (FS25)
+# Raport Projektu: MaroFfb v1.0.0 (FS22 & FS25)
 
 ## 1. Podsumowanie
-Projekt został przekształcony w zintegrowany ekosystem obsługi biegów oraz sprzętowego Force Feedback dla **Farming Simulator 25**. Oryginalny mod *Extra Gears* z FS22 został przepisany i połączony z nowym systemem **maroFfb**, a aplikacja graficzna **ffbGui.py** (PySide6 + evdev) zapewnia bezpośrednie sterowanie kierownicą oraz odbiór telemetrii z gry.
+**MaroFfb v1.0.0** to kompletny, dwuplatformowy ekosystem obsługi fizycznego shiftera, sprzętowego Force Feedback oraz zsynchronizowanego radia dla **Farming Simulator 22** i **Farming Simulator 25**. Projekt łączy wspólny rdzeń modu Lua (`maroFfbCommon/`) z portami dla obu wersji gry (`portFs/fs22/`, `portFs/fs25/`) oraz aplikacją desktopową **ffbGui.py** (PySide6).
 
 ---
 
 ## 2. Zrealizowane Elementy
 
-### A. Mod do gry FS25: `maroFfb`
-- **Lokalizacja źródeł:** `maroFfbFS25SRC/`
-- **Paczka wynikowa:** `build/maroffb/FS25_maroFfb.zip`
-- **Integracja mechanizmów:**
-  1. **Splitter biegów (+0, +6, +12, +18):**
-     - Sekwencyjne przełączanie przyciskami UP/DOWN.
-     - Pełna pętla: `0` $\rightarrow$ `6` $\rightarrow$ `12` $\rightarrow$ `18` $\rightarrow$ `0`.
-     - Przeliczanie: $\text{Bieg w grze} = \text{Splitter} + \text{Fizyczny bieg shiftera}$.
-  2. **Shifter fizyczny & Bieg jałowy (Neutral):**
-     - Obsługa pozycji 1–8.
-     - Automatyczne wykrywanie luzu (gdy żaden bieg nie jest wbity $\rightarrow$ `gear = 0`).
-  3. **Obsługa Automata (D / N / R na shifterze):**
-     - Bieg 1 = **D** (Drive, kierunek do przodu `direction = 1`).
-     - Bieg 2 = **N** (Neutral, bieg jałowy).
-     - Bieg 3 = **R** (Reverse, bieg wsteczny `direction = -1`).
-     - Pełna zgodność z manualnym nawrotnikiem FS25.
-  4. **HUD w grze:**
-     - Umieszczony w prawym dolnym rogu ekranu (`Splitter: +12 | Fiz: 4 (Bieg 16)`).
-  5. **Menu ustawień pod `Ctrl + /`:**
-     - Nakładkowe menu w stylu Courseplay z podglądem parametrów i stanu modułu.
-  6. **Mostek telemetrii w RAM (`< 1 ms` latencji):**
-     - Eksport danych do `/dev/shm/maroffb_telemetry.json` (zmierzony czas zapisu/odczytu: ok. **0.1 ms**).
+### A. Mod do gier FS22 i FS25 (`maroFfbCommon/` + `portFs/`)
+- **Budowane paczki wynikowe:**
+  - `build/maroffb_fs22/FS22_maroFfb.zip` (`descVersion="63"`)
+  - `build/maroffb_fs25/FS25_maroFfb.zip` (`descVersion="92"`)
+- **Mechanizmy:**
+  1. **Splitter biegów (+0, +6, +12, +18)** – zapętlane przełączanie zakresów oraz przeliczanie `Bieg = Splitter + Shifter`.
+  2. **Shifter fizyczny 1–8 & automatyczny luz (Neutral)**.
+  3. **Obsługa automatu (D / N / R)** – pozycje 1 = Drive, 2 = Neutral, 3 = Reverse.
+  4. **Ustawienia w menu `ESC` (`maroFfbSettings.lua`)** – trwały zapis do `modSettings/maroFfb.xml` oraz szybki podgląd pod `Ctrl + /`.
+  5. **Telemetria `MaroProtocol v2` (`< 1 ms`)** – zapis do `/dev/shm/maroffb_telemetry.json` lub `modSettings/maroffb_telemetry.json` z cache'owaniem ścieżki.
+  6. **Radio kanałowe Multiplayer (`MaroMusicSyncEvent.lua`)** – synchronizacja kanałów `1.00–3.00 MHz` między graczami.
 
-### B. Aplikacja sterująca: `ffbGui.py` (PySide6 + evdev)
-- **Modułowa stylistyka (`ffbCreatorFile/css/`):**
-  - `base.qss` – okno główne i typografia.
-  - `tabs.qss` – stylizacja zakładek.
-  - `buttons.qss` – przyciski akcji i zatrzymania.
-  - `inputs.qss` – listy i suwaki z gradientami.
-  - `panels.qss` – karty i ramki informacyjne.
-  - `terrain.qss` – HUD telemetrii i lista presetów.
-  - `udp.qss` – wskaźniki połączenia telemetrycznego.
-- **Dostępne zakładki:**
-  1. **Telemetria FS25 (Live):** Odbiór danych w czasie rzeczywistym z RAM / UDP 49800 oraz automatyczne generowanie sił FFB (opór od prędkości i masy, drgania od obrotów silnika, wstrząsy przy poślizgu kół).
-  2. **Symulator Terenu (Terrain):** 10 gotowych scenariuszy (m.in. ciągnik w bruzdach, tir na autostradzie/bruku/błocie, kombajn, 4x4) i fizyczna symulacja nierówności na kierownicy.
-  3. **Stałe FFB (Direct):** Ręczny suwak siły stałej (-100% .. +100%) z szybkimi nastawami i centrowaniem.
-  4. **Profile Symulatora:** Nastawy kąta obrotu, tłumienia i tarcia.
-  5. **Diagnostyka & Logi:** Pełny raport sprzętowy evdev (wspierane efekty FFB, stan urządzenia).
+### B. Aplikacja desktopowa: `ffbGui.py` (PySide6)
+- **Zakładka `Telemetria Gry (Live)`** – podgląd prędkości, RPM, biegu, splittera, poślizgu, skrętu, masy, kierunku oraz pasek siły FFB na żywo.
+- **Zakładka `📻 RADIO`** – zarządzanie slotami kont YouTube (`radioEngine/`) i nadawanie do gry.
+- **Zakładka `Silnik Terenu`** – 10 gotowych scenariuszy symulacji nawierzchni (`ffbEngine/`).
+- **Zakładka `Stałe FFB (Direct)`** – bezpośrednie testy siły stałej (`-100%` do `+100%`) i centrowania.
+- **Zakładka `Profile Symulatora`** – regulacja `Overall Gain`, `Engine Vibe`, `Centering Gain` z trwałym zapisem profili.
+- **Zakładka `📦 Instalator (FS22 & FS25)`** – wykrywanie instalacji gry (`connectEngine/discovery.py`) oraz instalacja/aktualizacja/deinstalacja modów (`connectEngine/installer.py`).
+- **Zakładka `Diagnostyka & Logi`** – raport sprzętowy (`evdev` na Linuksie / `WinMM` na Windowsie) oraz dziennik zdarzeń.
 
-### C. System budowania: `Makefile`
-- `make` / `make all` – buduje wszystkie mody (FS25 i FS22).
-- `make maroffb` – buduje wyłącznie paczkę `FS25_maroFfb.zip`.
-- `make maroffb_fs22` – buduje wyłącznie paczkę `FS22_maroFfb.zip`.
-- `make add` – kompiluje mod FS25 i automatycznie kopiuje go do katalogu `/home/neon/Desktop/FS25 Mody/`.
-- `make add_fs22` – kompiluje mod FS22 i automatycznie kopiuje go do katalogu `/home/neon/Desktop/FS22 Mody/`.
-- `make clean` – czyści katalog `build/`.
-
----
-
-## 3. Instrukcja Uruchomienia
-
-1. **Wdrożenie modu do gry:**
-   ```bash
-   make add
-   ```
-2. **Uruchomienie panelu FFB:**
-   ```bash
-   python3 ffbGui.py
-   ```
-3. **W grze FS25:**
-   - Aktywuj mod **maroFfb** na liście modyfikacji.
-   - Użyj skrótu `Ctrl + /`, aby wywołać okno kontrolne modu w kabinie pojazdu.
+### C. System budowania i testy (`build.py`, `Makefile`, `tests/`)
+- `python build.py check` – walidacja składni wszystkich plików Python i XML.
+- `python build.py all` – budowanie paczek `FS22_maroFfb.zip` i `FS25_maroFfb.zip`.
+- `python build.py install` – automatyczna instalacja do wykrytych folderów `mods/` dla FS22 i FS25.
+- `python -m unittest discover -s tests` – testy jednostkowe protokołu, silnika FFB, instalatora i budowania.
