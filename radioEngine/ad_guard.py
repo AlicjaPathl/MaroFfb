@@ -9,6 +9,7 @@ Mechanizm:
 4. Gdy reklama kończy się → wysyła PKT_AD_RESUME z dokładnym timestampem ms
 5. Wszyscy gracze wznawiają od tego samego punktu
 """
+import json
 import time
 from typing import Optional, Callable
 
@@ -18,7 +19,7 @@ from typing import Optional, Callable
 _JS_CHECK_AD = """
 (function() {
     var video = document.querySelector('video');
-    if (!video) return { ad: false, duration: 0, pos: 0, playing: false };
+    if (!video) return JSON.stringify({ ad: false, duration: 0, pos: 0, playing: false, title: '', url: window.location.href });
 
     // YT Music używa tych klas dla reklam
     var isAd = (
@@ -41,14 +42,17 @@ _JS_CHECK_AD = """
         }
     }
 
-    return {
+    var titleEl = document.querySelector('ytmusic-player-bar .title');
+    var title = titleEl ? titleEl.textContent.trim() : document.title.replace(' - YouTube Music','').replace(' - YouTube','').trim();
+
+    return JSON.stringify({
         ad: isAd,
         duration: adDuration,
         pos: Math.round((video.currentTime || 0) * 1000),
         playing: !video.paused,
-        title: document.title.replace(' - YouTube Music','').replace(' - YouTube','').trim(),
+        title: title,
         url: window.location.href
-    };
+    });
 })();
 """
 
@@ -112,6 +116,11 @@ class AdGuard:
         self._page.runJavaScript(_JS_CHECK_AD, self._on_js_result)
 
     def _on_js_result(self, result):
+        if isinstance(result, str) and result.startswith("{"):
+            try:
+                result = json.loads(result)
+            except Exception:
+                result = None
         if not isinstance(result, dict):
             return
 

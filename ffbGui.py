@@ -997,8 +997,8 @@ class FFBMainWindow(QMainWindow):
             self._hide_ad_banner()
             self.ad_guard.resume_at(pos_ms + self.radio_sync_state.ping_offset_ms)
 
-        # Aktualizuj status połączenia radia w trybie CLIENT
-        if self.radio_mode == "CLIENT" and hasattr(self, "lbl_radio_conn"):
+        # Aktualizuj status połączenia radia w trybie CLIENT (nie nadpisuj bannera reklamy)
+        if self.radio_mode == "CLIENT" and not self._ad_banner_visible and hasattr(self, "lbl_radio_conn"):
             if url:
                 self.lbl_radio_conn.setText(f"● ODBIORNIK AKTYWNY — kanał {channel} MHz (steruje YT)")
                 self.lbl_radio_conn.setObjectName("RadioConnBroadcasting")

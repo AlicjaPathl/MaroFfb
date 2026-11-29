@@ -5,6 +5,7 @@ Zasada: 1 slot (konto YT) = max 1 hostowany kanał.
 Dodanie drugiego konta pozwala hostować drugi kanał.
 """
 import os
+import json
 from typing import List, Optional, Dict, Any
 
 try:
@@ -110,19 +111,21 @@ class RadioSlot:
             }
             var titleEl = document.querySelector('ytmusic-player-bar .title');
             var title = titleEl ? titleEl.textContent.trim() : document.title.replace(' - YouTube Music', '').replace(' - YouTube', '').trim();
-            if (v) {
-                return {
-                    pos: v.currentTime || 0,
-                    playing: !v.paused,
-                    title: title,
-                    url: url
-                };
-            }
-            return { pos: 0, playing: false, title: title, url: url };
+            return JSON.stringify({
+                pos: v ? (v.currentTime || 0) : 0,
+                playing: v ? (!v.paused) : false,
+                title: title,
+                url: url
+            });
         })();
         """
 
         def _on_result(res):
+            if isinstance(res, str) and res.startswith("{"):
+                try:
+                    res = json.loads(res)
+                except Exception:
+                    res = None
             if isinstance(res, dict):
                 callback(res)
             else:
