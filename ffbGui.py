@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 import sys
 import os
-import json
-import math
-import random
-import time
-import socket
-import evdev
-from evdev import ecodes
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -28,156 +21,33 @@ from PySide6.QtWidgets import (
     QListWidgetItem
 )
 
-
-class FFBController:
-    """Manages evdev connection and hardware force feedback effects."""
-
-    def __init__(self):
-        self.device = None
-        self.device_path = None
-        self.effect_id = -1
-        self.is_active = False
-
-    def open_device(self, path):
-        self.close()
-        try:
-            self.device = evdev.InputDevice(path)
-            self.device_path = path
-            caps = self.device.capabilities()
-            if ecodes.EV_FF not in caps:
-                return False, f"Urządzenie {self.device.name} nie obsługuje Force Feedback (EV_FF)."
-            return True, f"Połączono: {self.device.name}"
-        except Exception as e:
-            self.device = None
-            self.device_path = None
-            return False, str(e)
-
-    def close(self):
-        self.stop_constant_force()
-        if self.device:
-            try:
-                self.device.close()
-            except Exception:
-                pass
-            self.device = None
-            self.device_path = None
-
-    def apply_constant_force(self, level):
-        if not self.device:
-            return False, "Brak połączonego urządzenia."
-
-        try:
-            level = max(-32767, min(32767, int(level)))
-
-            effect = evdev.ff.Effect(
-                ecodes.FF_CONSTANT,
-                -1 if self.effect_id < 0 else self.effect_id,
-                16384,  # Direction
-                evdev.ff.Trigger(0, 0),
-                evdev.ff.Replay(0, 0),  # Infinite duration
-                evdev.ff.EffectType(
-                    ff_constant_effect=evdev.ff.Constant(
-                        level=level,
-                        envelope=evdev.ff.Envelope(0, 0, 0, 0)
-                    )
-                )
-            )
-
-            self.effect_id = self.device.upload_effect(effect)
-
-            play_event = evdev.InputEvent(
-                sec=0,
-                usec=0,
-                type=ecodes.EV_FF,
-                code=self.effect_id,
-                value=1
-            )
-            self.device.write_event(play_event)
-            self.is_active = True
-            return True, f"Zaaplikowano siłę: {level}"
-        except Exception as e:
-            return False, f"Błąd wgrywania efektu: {e}"
-
-    def stop_constant_force(self):
-        if self.device and self.effect_id >= 0 and self.is_active:
-            try:
-                stop_event = evdev.InputEvent(
-                    sec=0,
-                    usec=0,
-                    type=ecodes.EV_FF,
-                    code=self.effect_id,
-                    value=0
-                )
-                self.device.write_event(stop_event)
-                self.device.erase_effect(self.effect_id)
-            except Exception:
-                pass
-            self.effect_id = -1
-            self.is_active = False
+from osEngine import get_device_manager, FSBridge
+from ffbEngine.engine import FFBPhysicsEngine
 
 
 class FFBMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.controller = FFBController()
+        # Inicjalizacja modularnych silników OS, FS i FFB
+        self.device_manager = get_device_manager()
+        self.fs_bridge = FSBridge(udp_port=49800)
+        self.physics_engine = FFBPhysicsEngine()
 
-        # Shared Memory & Telemetry Paths
-        self.telemetry_paths = [
-            "/dev/shm/maroffb_telemetry.json",
-            "/home/neon/dyski/nvme/SteamLibrary/steamapps/compatdata/1248130/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2022/modSettings/maroffb_telemetry.json",
-            "/home/neon/.local/share/Steam/steamapps/compatdata/2300320/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2025/modSettings/maroffb_telemetry.json",
-        ]
-        self.udp_port = 49800
-        self.udp_sock = None
-        self.init_udp_socket()
-
-        # Telemetry State Tracking
-        self.last_telemetry_receipt = 0.0
-        self.connected_game = None
-
-        # Known mod paths for FS22 and FS25
-        self.fs22_mod_paths = [
-            "/home/neon/Desktop/FS22 Mody/FS22_maroFfb.zip",
-            "/home/neon/Desktop/FS22 Mody/FS22_maroFfb",
-            "/home/neon/dyski/nvme/SteamLibrary/steamapps/compatdata/1248130/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2022/mods/FS22_maroFfb.zip",
-            "/home/neon/dyski/nvme/SteamLibrary/steamapps/compatdata/1248130/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2022/mods/FS22_maroFfb"
-        ]
-        self.fs25_mod_paths = [
-            "/home/neon/Desktop/FS25 Mody/FS25_maroFfb.zip",
-            "/home/neon/Desktop/FS25 Mody/FS25_maroFfb",
-            "/home/neon/.local/share/Steam/steamapps/compatdata/2300320/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2025/mods/FS25_maroFfb.zip",
-            "/home/neon/.local/share/Steam/steamapps/compatdata/2300320/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2025/mods/FS25_maroFfb"
-        ]
-
-        # Telemetry poll loop (runs at 50 Hz = 20ms)
+        # Pętla telemetrii (50 Hz = 20ms)
         self.telemetry_timer = QTimer(self)
         self.telemetry_timer.setInterval(20)
         self.telemetry_timer.timeout.connect(self.read_telemetry_loop)
         self.telemetry_timer.start()
 
-        # Terrain Simulation State
+        # Symulator manualny / podgląd
         self.sim_timer = QTimer(self)
-        self.sim_timer.setInterval(20)  # 50 Hz physics update loop
+        self.sim_timer.setInterval(20)
         self.sim_timer.timeout.connect(self.update_terrain_simulation)
-        self.sim_step = 0.0
+        self.manual_sim_speed = 30.0
 
         self.init_ui()
         self.load_stylesheet()
         self.refresh_devices()
-
-    def check_mods_installed(self):
-        fs22_installed = any(os.path.exists(p) for p in self.fs22_mod_paths)
-        fs25_installed = any(os.path.exists(p) for p in self.fs25_mod_paths)
-        return fs22_installed, fs25_installed
-
-    def init_udp_socket(self):
-        try:
-            self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.udp_sock.bind(("127.0.0.1", self.udp_port))
-            self.udp_sock.setblocking(False)
-        except Exception as e:
-            self.udp_sock = None
-            print(f"UDP init warning (Port {self.udp_port}): {e}")
 
     def init_ui(self):
         self.setWindowTitle("MaroFFB & Steering Wheel Studio — FS22 & FS25 Bridge")
@@ -203,7 +73,7 @@ class FFBMainWindow(QMainWindow):
         header_layout.setSpacing(4)
         title = QLabel("MAROFFB STUDIO")
         title.setObjectName("TitleLabel")
-        subtitle = QLabel("FS22 & FS25 Ultra Low-Latency Telemetry Bridge (< 1ms), Shifter + FFB Controller")
+        subtitle = QLabel("Modular FFB & OS Engine (Linux evdev / Windows DirectInput / FS Bridge)")
         subtitle.setObjectName("SubtitleLabel")
         header_layout.addWidget(title)
         header_layout.addWidget(subtitle)
@@ -218,10 +88,10 @@ class FFBMainWindow(QMainWindow):
         self.init_tab_fs()
         self.tabs.addTab(self.tab_fs, "Telemetria Gry (Live)")
 
-        # Tab 2: Symulator terenu (Terrain)
+        # Tab 2: Symulator terenu (ffbEngine)
         self.tab_terrain = QWidget()
         self.init_tab_terrain()
-        self.tabs.addTab(self.tab_terrain, "Symulator Terenu (Terrain)")
+        self.tabs.addTab(self.tab_terrain, "Silnik Terenu (ffbEngine)")
 
         # Tab 3: Stałe FFB (Direct)
         self.tab_constant = QWidget()
@@ -241,7 +111,7 @@ class FFBMainWindow(QMainWindow):
         content_layout.addWidget(self.tabs, stretch=1)
         main_layout.addWidget(content_widget, stretch=1)
 
-        # BOTTOM DYNAMIC STATUS BAR (Black: No mod / Red: Failed / Green: Connected)
+        # Dolny dynamiczny pasek stanu
         self.bottom_bar = QFrame()
         self.bottom_bar.setObjectName("BottomBarDefault")
         bottom_layout = QHBoxLayout(self.bottom_bar)
@@ -253,7 +123,6 @@ class FFBMainWindow(QMainWindow):
 
         main_layout.addWidget(self.bottom_bar)
 
-    # ---------------- TAB 1: FS TELEMETRY BRIDGE ----------------
     def init_tab_fs(self):
         layout = QVBoxLayout(self.tab_fs)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -266,7 +135,7 @@ class FFBMainWindow(QMainWindow):
         c_layout.setSpacing(16)
 
         header_row = QHBoxLayout()
-        title = QLabel("Mostek Danych Telemetrycznych (Priorytet: FS22 -> FS25)")
+        title = QLabel("Mostek Danych Telemetrycznych (osEngine.fs -> ffbEngine)")
         title.setObjectName("SectionHeader")
         header_row.addWidget(title)
         header_row.addStretch()
@@ -316,7 +185,7 @@ class FFBMainWindow(QMainWindow):
         opt_layout = QHBoxLayout(opt_box)
         opt_layout.setContentsMargins(12, 10, 12, 10)
 
-        self.lbl_ffb_auto_state = QLabel("Tryb Force Feedback z Gry: AKTYWNY (Auto FFB oparty o telemetrię)")
+        self.lbl_ffb_auto_state = QLabel("Tryb Force Feedback: ffbEngine.compute (Aktywny)")
         self.lbl_ffb_auto_state.setStyleSheet("color: #38bdf8; font-weight: 600;")
         opt_layout.addWidget(self.lbl_ffb_auto_state)
         opt_layout.addStretch()
@@ -336,34 +205,26 @@ class FFBMainWindow(QMainWindow):
         self.autoffb_enabled = not self.autoffb_enabled
         if self.autoffb_enabled:
             self.btn_toggle_autoffb.setText("Wstrzymaj FFB z Gry")
-            self.lbl_ffb_auto_state.setText("Tryb Force Feedback z Gry: AKTYWNY")
+            self.lbl_ffb_auto_state.setText("Tryb Force Feedback: ffbEngine.compute (Aktywny)")
             self.lbl_ffb_auto_state.setStyleSheet("color: #38bdf8; font-weight: 600;")
         else:
             self.btn_toggle_autoffb.setText("Wznów FFB z Gry")
-            self.lbl_ffb_auto_state.setText("Tryb Force Feedback z Gry: WSTRZYMANY")
+            self.lbl_ffb_auto_state.setText("Tryb Force Feedback: WSTRZYMANY")
             self.lbl_ffb_auto_state.setStyleSheet("color: #94a3b8; font-weight: 600;")
-            self.controller.stop_constant_force()
+            self.device_manager.stop_force()
 
     def update_bottom_status_bar(self, connected, game_name=None):
-        """
-        State logic:
-        1. Connected -> Green (#BottomBarConnected)
-        2. Disconnected, mod installed -> Red (#BottomBarError)
-        3. Disconnected, no mod installed -> Black (#BottomBarNoMod)
-        """
-        fs22_mod, fs25_mod = self.check_mods_installed()
+        fs22_mod, fs25_mod = self.fs_bridge.check_installed_mods()
         any_mod_installed = fs22_mod or fs25_mod
 
         if connected:
             self.bottom_bar.setObjectName("BottomBarConnected")
-            self.lbl_bottom_status.setText(f"✓ POŁĄCZONO Z {game_name} — Odbieranie telemetrii na żywo (< 1 ms)")
+            self.lbl_bottom_status.setText(f"✓ POŁĄCZONO Z {game_name} — Mostek osEngine aktywny (< 1 ms)")
         else:
             if not any_mod_installed:
-                # Black bar: no mod installed
                 self.bottom_bar.setObjectName("BottomBarNoMod")
                 self.lbl_bottom_status.setText("● BRAK ZAINSTALOWANYCH MODÓW (Wpisz 'make add_fs22' lub 'make add')")
             else:
-                # Red bar: mod installed, but failed to connect
                 self.bottom_bar.setObjectName("BottomBarError")
                 mod_info = []
                 if fs22_mod:
@@ -373,51 +234,18 @@ class FFBMainWindow(QMainWindow):
                 installed_str = " & ".join(mod_info)
                 self.lbl_bottom_status.setText(f"✕ NIE UDAŁO SIĘ POŁĄCZYĆ — Sprawdzono: FS22, następnie FS25 (Wykryto mod dla: {installed_str}). Uruchom grę.")
 
-        # Re-apply styles
         self.bottom_bar.setStyle(self.bottom_bar.style())
 
     def read_telemetry_loop(self):
-        data = None
-        now = time.time()
+        connected, data = self.fs_bridge.poll_telemetry()
 
-        # 1. Read from RAM shared memory or game modSettings
-        for p in self.telemetry_paths:
-            if os.path.exists(p):
-                try:
-                    mtime = os.path.getmtime(p)
-                    # Check if telemetry was written recently (within last 2.0 seconds)
-                    if now - mtime < 2.0:
-                        with open(p, "r", encoding="utf-8") as f:
-                            content = f.read().strip()
-                        if content:
-                            data = json.loads(content)
-                            break
-                except Exception:
-                    pass
-
-        # 2. Check UDP Port 49800 as fallback
-        if self.udp_sock and not data:
-            try:
-                pkt, _ = self.udp_sock.recvfrom(2048)
-                if pkt:
-                    data = json.loads(pkt.decode("utf-8"))
-            except BlockingIOError:
-                pass
-            except Exception:
-                pass
-
-        if data:
-            self.last_telemetry_receipt = now
-            game_detected = data.get("game", "FS25")
-            if "FS22" in str(data):
-                game_detected = "FS22"
-
-            self.connected_game = game_detected
-            self.lbl_conn_indicator.setText(f"● POŁĄCZONO: {game_detected}")
+        if connected and data:
+            game = self.fs_bridge.active_game or "FS"
+            self.lbl_conn_indicator.setText(f"● POŁĄCZONO: {game}")
             self.lbl_conn_indicator.setObjectName("UdpStatusOnline")
             self.lbl_conn_indicator.setStyle(self.lbl_conn_indicator.style())
 
-            self.update_bottom_status_bar(True, game_detected)
+            self.update_bottom_status_bar(True, game)
 
             speed = data.get("speed", 0.0)
             rpm = data.get("rpm", 0)
@@ -433,23 +261,16 @@ class FFBMainWindow(QMainWindow):
             self.val_fs_phys.setText(f"Pozycja {phys}" if phys > 0 else "Neutral (N)")
             self.val_fs_slip.setText(f"{slip * 100:.1f} %")
 
-            # FFB calculation
-            if self.autoffb_enabled and self.controller.device and not self.sim_timer.isActive():
-                centering_torque = int((speed / 60.0) * 8000)
-                slip_jolt = int(slip * 12000)
-                engine_vibration = int(math.sin(rpm * 0.05) * 600) if rpm > 500 else 0
-                calculated_force = centering_torque + slip_jolt + engine_vibration
-                self.controller.apply_constant_force(calculated_force)
+            # Przeliczenie FFB przez silnik ffbEngine i wysłanie przez osEngine
+            if self.autoffb_enabled and not self.sim_timer.isActive():
+                calculated_force = self.physics_engine.compute(data)
+                self.device_manager.send_constant_force(calculated_force)
         else:
-            # Check timeout (if no data for > 1.5 seconds)
-            if now - self.last_telemetry_receipt > 1.5:
-                self.connected_game = None
-                self.lbl_conn_indicator.setText("● ROZŁĄCZONO")
-                self.lbl_conn_indicator.setObjectName("UdpStatusOffline")
-                self.lbl_conn_indicator.setStyle(self.lbl_conn_indicator.style())
-                self.update_bottom_status_bar(False)
+            self.lbl_conn_indicator.setText("● ROZŁĄCZONO")
+            self.lbl_conn_indicator.setObjectName("UdpStatusOffline")
+            self.lbl_conn_indicator.setStyle(self.lbl_conn_indicator.style())
+            self.update_bottom_status_bar(False)
 
-    # ---------------- TAB 2: TERRAIN SIMULATION ----------------
     def init_tab_terrain(self):
         main_tab_layout = QHBoxLayout(self.tab_terrain)
         main_tab_layout.setContentsMargins(16, 16, 16, 16)
@@ -462,7 +283,7 @@ class FFBMainWindow(QMainWindow):
         left_layout.setContentsMargins(14, 14, 14, 14)
         left_layout.setSpacing(10)
 
-        lbl_presets_title = QLabel("10 Gotowych Przykładow")
+        lbl_presets_title = QLabel("10 Gotowych Scenariuszy")
         lbl_presets_title.setObjectName("SectionHeader")
         left_layout.addWidget(lbl_presets_title)
 
@@ -470,16 +291,16 @@ class FFBMainWindow(QMainWindow):
         self.preset_list.setObjectName("PresetList")
 
         self.presets_data = [
-            {"title": "1. Ciągnik na zaoranym polu", "vehicle": "Ciągnik rolniczy (Tractor)", "terrain": "Zaorane pole (Głębokie bruzdy)", "speed": 12},
-            {"title": "2. Ciągnik z pługiem na ściernisku", "vehicle": "Ciągnik rolniczy (Tractor)", "terrain": "Ściernisko / Twarda ziemia", "speed": 18},
-            {"title": "3. Tir z naczepą na autostradzie", "vehicle": "Ciężarówka (Tir / Truck)", "terrain": "Gładki asfalt (Autostrada)", "speed": 90},
-            {"title": "4. Tir na nierównej drodze", "vehicle": "Ciężarówka (Tir / Truck)", "terrain": "Kocie łby / Bruk", "speed": 40},
-            {"title": "5. Tir na placu budowy (Błoto)", "vehicle": "Ciężarówka (Tir / Truck)", "terrain": "Głębokie błoto / Grząski grunt", "speed": 15},
-            {"title": "6. Auto terenowe (Off-Road 4x4)", "vehicle": "Samochód terenowy (4x4)", "terrain": "Kamienisty szlak górski", "speed": 35},
-            {"title": "7. Osobówka w trasie ekspresowej", "vehicle": "Samochód osobowy", "terrain": "Gładki asfalt (Autostrada)", "speed": 130},
-            {"title": "8. Osobówka na drodze szutrowej", "vehicle": "Samochód osobowy", "terrain": "Droga żwirowa / Szuter", "speed": 65},
-            {"title": "9. Kombajn podczas zbioru", "vehicle": "Kombajn zbożowy (Harvester)", "terrain": "Ściernisko / Twarda ziemia", "speed": 8},
-            {"title": "10. Ładowarka kołowa na żwirowni", "vehicle": "Ciężki sprzęt / Ładowarka", "terrain": "Kamienisty szlak górski", "speed": 20},
+            {"title": "1. Ciągnik na zaoranym polu", "terrain": "field", "speed": 12},
+            {"title": "2. Ciągnik z kosiarką na łące (Grass)", "terrain": "grass", "speed": 18},
+            {"title": "3. Tir z naczepą na autostradzie", "terrain": "asphalt", "speed": 90},
+            {"title": "4. Tir na żwirowni (Gravel)", "terrain": "gravel", "speed": 40},
+            {"title": "5. Tir na błotnistym polu", "terrain": "field", "speed": 15},
+            {"title": "6. Auto terenowe (4x4 Gravel)", "terrain": "gravel", "speed": 35},
+            {"title": "7. Osobówka w trasie ekspresowej", "terrain": "asphalt", "speed": 130},
+            {"title": "8. Osobówka na drodze szutrowej", "terrain": "gravel", "speed": 65},
+            {"title": "9. Kombajn podczas koszenia trawy", "terrain": "grass", "speed": 8},
+            {"title": "10. Ciężki pług na glinie", "terrain": "field", "speed": 10},
         ]
 
         for p in self.presets_data:
@@ -496,41 +317,23 @@ class FFBMainWindow(QMainWindow):
         right_layout.setContentsMargins(20, 18, 20, 18)
         right_layout.setSpacing(16)
 
-        lbl_config_title = QLabel("Parametry Symulacji Środowiska")
+        lbl_config_title = QLabel("Konfiguracja ffbEngine (terrain/grass.py, field.py itd.)")
         lbl_config_title.setObjectName("SectionHeader")
         right_layout.addWidget(lbl_config_title)
 
         grid = QGridLayout()
         grid.setSpacing(12)
 
-        grid.addWidget(QLabel("Typ pojazdu:"), 0, 0)
-        self.combo_vehicle = QComboBox()
-        self.vehicles_config = {
-            "Ciągnik rolniczy (Tractor)": {"mass": 3.0, "resistance": 1.4, "damping": 1.2},
-            "Ciężarówka (Tir / Truck)": {"mass": 3.8, "resistance": 1.5, "damping": 1.5},
-            "Samochód terenowy (4x4)": {"mass": 1.8, "resistance": 1.0, "damping": 0.9},
-            "Samochód osobowy": {"mass": 1.0, "resistance": 0.8, "damping": 0.7},
-            "Kombajn zbożowy (Harvester)": {"mass": 4.5, "resistance": 1.8, "damping": 1.6},
-            "Ciężki sprzęt / Ładowarka": {"mass": 4.0, "resistance": 2.0, "damping": 1.4},
-        }
-        self.combo_vehicle.addItems(list(self.vehicles_config.keys()))
-        grid.addWidget(self.combo_vehicle, 0, 1)
+        grid.addWidget(QLabel("Moduł nawierzchni:"), 0, 0)
+        self.combo_terrain_module = QComboBox()
+        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
+        self.combo_terrain_module.addItem("Zaorane pole (field.py)", "field")
+        self.combo_terrain_module.addItem("Gładki asfalt (asphalt.py)", "asphalt")
+        self.combo_terrain_module.addItem("Szuter / Żwir (gravel.py)", "gravel")
+        self.combo_terrain_module.currentIndexChanged.connect(self.on_terrain_module_changed)
+        grid.addWidget(self.combo_terrain_module, 0, 1)
 
-        grid.addWidget(QLabel("Nawierzchnia / Teren:"), 1, 0)
-        self.combo_terrain = QComboBox()
-        self.terrains_config = {
-            "Gładki asfalt (Autostrada)": {"bumpiness": 0.08, "freq": 1.0, "resistance": 0.5},
-            "Droga żwirowa / Szuter": {"bumpiness": 0.65, "freq": 3.2, "resistance": 1.2},
-            "Kocie łby / Bruk": {"bumpiness": 1.35, "freq": 4.5, "resistance": 1.4},
-            "Zaorane pole (Głębokie bruzdy)": {"bumpiness": 2.20, "freq": 1.8, "resistance": 2.2},
-            "Ściernisko / Twarda ziemia": {"bumpiness": 0.90, "freq": 2.5, "resistance": 1.1},
-            "Głębokie błoto / Grząski grunt": {"bumpiness": 1.80, "freq": 1.2, "resistance": 2.8},
-            "Kamienisty szlak górski": {"bumpiness": 2.50, "freq": 2.8, "resistance": 1.9},
-        }
-        self.combo_terrain.addItems(list(self.terrains_config.keys()))
-        grid.addWidget(self.combo_terrain, 1, 1)
-
-        grid.addWidget(QLabel("Prędkość pojazdu:"), 2, 0)
+        grid.addWidget(QLabel("Prędkość testowa:"), 1, 0)
         speed_row = QHBoxLayout()
         self.slider_speed = QSlider(Qt.Horizontal)
         self.slider_speed.setRange(0, 160)
@@ -543,27 +346,28 @@ class FFBMainWindow(QMainWindow):
         self.lbl_speed_val.setFixedWidth(80)
         self.lbl_speed_val.setAlignment(Qt.AlignCenter)
         speed_row.addWidget(self.lbl_speed_val)
-        grid.addLayout(speed_row, 2, 1)
+        grid.addLayout(speed_row, 1, 1)
 
         right_layout.addLayout(grid)
 
+        # Telemetria HUD
         hud_card = QFrame()
         hud_card.setObjectName("SimDisplay")
         hud_layout = QGridLayout(hud_card)
         hud_layout.setContentsMargins(14, 12, 14, 12)
         hud_layout.setSpacing(14)
 
-        lbl_hud1 = QLabel("Generowany Opór Terenu")
+        lbl_hud1 = QLabel("Generowany Opór (ffbEngine)")
         lbl_hud1.setObjectName("SimMetricTitle")
         self.val_hud_resistance = QLabel("0.0 N")
         self.val_hud_resistance.setObjectName("SimMetricValue")
 
-        lbl_hud2 = QLabel("Częstotliwość Wybojów")
+        lbl_hud2 = QLabel("Aktywna Klasa Nawierzchni")
         lbl_hud2.setObjectName("SimMetricTitle")
-        self.val_hud_freq = QLabel("0 Hz")
-        self.val_hud_freq.setObjectName("SimMetricValue")
+        self.val_hud_class = QLabel("FieldTerrain")
+        self.val_hud_class.setObjectName("SimMetricValue")
 
-        lbl_hud3 = QLabel("Sygnał evdev FF")
+        lbl_hud3 = QLabel("Sygnał wyjściowy osEngine")
         lbl_hud3.setObjectName("SimMetricTitle")
         self.val_hud_evdev = QLabel("0")
         self.val_hud_evdev.setObjectName("SimMetricValue")
@@ -571,7 +375,7 @@ class FFBMainWindow(QMainWindow):
         hud_layout.addWidget(lbl_hud1, 0, 0)
         hud_layout.addWidget(self.val_hud_resistance, 1, 0)
         hud_layout.addWidget(lbl_hud2, 0, 1)
-        hud_layout.addWidget(self.val_hud_freq, 1, 1)
+        hud_layout.addWidget(self.val_hud_class, 1, 1)
         hud_layout.addWidget(lbl_hud3, 0, 2)
         hud_layout.addWidget(self.val_hud_evdev, 1, 2)
 
@@ -597,22 +401,27 @@ class FFBMainWindow(QMainWindow):
 
         main_tab_layout.addWidget(right_panel, stretch=1)
 
+    def on_terrain_module_changed(self):
+        key = self.combo_terrain_module.currentData()
+        self.physics_engine.set_terrain(key)
+        self.val_hud_class.setText(self.physics_engine.active_terrain.__class__.__name__)
+
     def on_preset_selected(self, index):
         if index < 0 or index >= len(self.presets_data):
             return
         preset = self.presets_data[index]
-        self.combo_vehicle.setCurrentText(preset["vehicle"])
-        self.combo_terrain.setCurrentText(preset["terrain"])
+        t_key = preset["terrain"]
+        for idx in range(self.combo_terrain_module.count()):
+            if self.combo_terrain_module.itemData(idx) == t_key:
+                self.combo_terrain_module.setCurrentIndex(idx)
+                break
         self.slider_speed.setValue(preset["speed"])
 
     def on_speed_changed(self, val):
         self.lbl_speed_val.setText(f"{val} km/h")
+        self.manual_sim_speed = float(val)
 
     def toggle_terrain_simulation(self):
-        if not self.controller.device:
-            self.lbl_bottom_status.setText("Najpierw połącz się z kierownicą w zakładce 'Stałe FFB'!")
-            return
-
         if self.sim_timer.isActive():
             self.stop_terrain_simulation()
         else:
@@ -622,52 +431,23 @@ class FFBMainWindow(QMainWindow):
     def stop_terrain_simulation(self):
         self.sim_timer.stop()
         self.btn_toggle_sim.setText("Uruchom Symulację Terenu")
-        self.controller.stop_constant_force()
+        self.device_manager.stop_force()
         self.val_hud_resistance.setText("0.0 N")
-        self.val_hud_freq.setText("0 Hz")
         self.val_hud_evdev.setText("0")
 
     def update_terrain_simulation(self):
-        if not self.controller.device:
-            self.stop_terrain_simulation()
-            return
+        dummy_telemetry = {
+            "speed": self.manual_sim_speed,
+            "rpm": 1600.0,
+            "slip": 0.05,
+            "mass": 4.5
+        }
+        force = self.physics_engine.compute(dummy_telemetry, dt=0.02)
+        self.device_manager.send_constant_force(force)
 
-        vehicle_name = self.combo_vehicle.currentText()
-        terrain_name = self.combo_terrain.currentText()
-        speed = self.slider_speed.value()
+        self.val_hud_resistance.setText(f"{abs(force) / 400:.1f} N")
+        self.val_hud_evdev.setText(str(force))
 
-        v_data = self.vehicles_config.get(vehicle_name, {"mass": 1.0, "resistance": 1.0, "damping": 1.0})
-        t_data = self.terrains_config.get(terrain_name, {"bumpiness": 0.5, "freq": 2.0, "resistance": 1.0})
-
-        if speed <= 0:
-            static_force = int(1200 * v_data["resistance"])
-            self.controller.apply_constant_force(static_force)
-            self.val_hud_resistance.setText(f"{static_force / 500:.1f} N")
-            self.val_hud_freq.setText("0 Hz")
-            self.val_hud_evdev.setText(str(static_force))
-            return
-
-        speed_factor = speed / 50.0
-        self.sim_step += 0.08 * t_data["freq"] * speed_factor
-
-        primary_wave = math.sin(self.sim_step)
-        secondary_wave = math.sin(self.sim_step * 2.3) * 0.4
-        random_jolt = (random.random() - 0.5) * 0.3 * t_data["bumpiness"]
-
-        bump_intensity = (primary_wave + secondary_wave + random_jolt) * t_data["bumpiness"] * 5500
-        resistance_base = t_data["resistance"] * v_data["resistance"] * 2500
-
-        total_evdev_force = int((bump_intensity + (primary_wave * resistance_base)) * (v_data["mass"] / 2.0))
-        total_evdev_force = max(-32767, min(32767, total_evdev_force))
-
-        self.controller.apply_constant_force(total_evdev_force)
-
-        calc_freq = int(t_data["freq"] * speed_factor * 8)
-        self.val_hud_resistance.setText(f"{abs(total_evdev_force) / 400:.1f} N")
-        self.val_hud_freq.setText(f"{calc_freq} Hz")
-        self.val_hud_evdev.setText(f"{total_evdev_force}")
-
-    # ---------------- TAB 3: CONSTANT FORCE ----------------
     def init_tab_constant(self):
         layout = QVBoxLayout(self.tab_constant)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -679,7 +459,7 @@ class FFBMainWindow(QMainWindow):
         dev_layout.setContentsMargins(18, 16, 18, 16)
         dev_layout.setSpacing(12)
 
-        dev_title = QLabel("Wybór urządzenia wejściowego")
+        dev_title = QLabel("Wybór urządzenia wejściowego (osEngine)")
         dev_title.setObjectName("SectionHeader")
         dev_layout.addWidget(dev_title)
 
@@ -783,7 +563,6 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(force_card)
         layout.addStretch()
 
-    # ---------------- TAB 4: PROFILES ----------------
     def init_tab_profiles(self):
         layout = QVBoxLayout(self.tab_profiles)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -795,7 +574,7 @@ class FFBMainWindow(QMainWindow):
         c_layout.setContentsMargins(18, 16, 18, 16)
         c_layout.setSpacing(14)
 
-        title = QLabel("Profile symulatora & Efekty dynamiczne")
+        title = QLabel("Profile symulatora & Efekty dynamiczne (ffbEngine Gain)")
         title.setObjectName("SectionHeader")
         c_layout.addWidget(title)
 
@@ -807,23 +586,24 @@ class FFBMainWindow(QMainWindow):
         combo_deg.addItems(["900°", "1080°", "540°", "360°"])
         grid.addWidget(combo_deg, 0, 1)
 
-        grid.addWidget(QLabel("Ogólne tłumienie (Damper):"), 1, 0)
-        slider_damper = QSlider(Qt.Horizontal)
-        slider_damper.setRange(0, 100)
-        slider_damper.setValue(30)
-        grid.addWidget(slider_damper, 1, 1)
+        grid.addWidget(QLabel("Ogólne wzmocnienie FFB:"), 1, 0)
+        slider_gain = QSlider(Qt.Horizontal)
+        slider_gain.setRange(0, 200)
+        slider_gain.setValue(100)
+        slider_gain.valueChanged.connect(lambda v: setattr(self.physics_engine, "overall_gain", v / 100.0))
+        grid.addWidget(slider_gain, 1, 1)
 
-        grid.addWidget(QLabel("Tarcie mechaniczne (Friction):"), 2, 0)
-        slider_friction = QSlider(Qt.Horizontal)
-        slider_friction.setRange(0, 100)
-        slider_friction.setValue(20)
-        grid.addWidget(slider_friction, 2, 1)
+        grid.addWidget(QLabel("Wibracje silnika (Engine RPM):"), 2, 0)
+        slider_vibe = QSlider(Qt.Horizontal)
+        slider_vibe.setRange(0, 200)
+        slider_vibe.setValue(100)
+        slider_vibe.valueChanged.connect(lambda v: setattr(self.physics_engine, "engine_vibration_gain", v / 100.0))
+        grid.addWidget(slider_vibe, 2, 1)
 
         c_layout.addLayout(grid)
         layout.addWidget(card)
         layout.addStretch()
 
-    # ---------------- TAB 5: DIAGNOSTICS ----------------
     def init_tab_diagnostics(self):
         layout = QVBoxLayout(self.tab_diagnostics)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -866,15 +646,7 @@ class FFBMainWindow(QMainWindow):
 
     def refresh_devices(self):
         self.device_combo.clear()
-        devices = []
-        try:
-            for path in evdev.list_devices():
-                dev = evdev.InputDevice(path)
-                caps = dev.capabilities()
-                has_ff = ecodes.EV_FF in caps
-                devices.append((path, dev.name, has_ff))
-        except Exception as e:
-            return
+        devices = self.device_manager.list_ffb_devices()
 
         if not devices:
             self.device_combo.addItem("Nie znaleziono urządzeń wejściowych", None)
@@ -892,39 +664,26 @@ class FFBMainWindow(QMainWindow):
             self.update_diagnostics(devices[ff_index][0])
 
     def update_diagnostics(self, path):
-        try:
-            dev = evdev.InputDevice(path)
-            caps = dev.capabilities()
-            lines = [
-                f"Nazwa: {dev.name}",
-                f"Ścieżka: {dev.path}",
-                f"Fizyczna lokalizacja: {dev.phys}",
-                f"Unikalny ID: {dev.uniq}",
-                f"Wersja sterownika: {dev.version}",
-                "-" * 40,
-                "Obsługiwane efekty Force Feedback (EV_FF):"
-            ]
-            if ecodes.EV_FF in caps:
-                for eff in caps[ecodes.EV_FF]:
-                    eff_name = ecodes.FF.get(eff, str(eff))
-                    lines.append(f"  • {eff_name}")
-            else:
-                lines.append("  (Brak wsparcia EV_FF)")
-
-            self.console_info.setText("\n".join(lines))
-        except Exception as e:
-            self.console_info.setText(f"Błąd odczytu: {e}")
+        # Aktualizacja logu diagnostycznego
+        lines = [
+            f"Menedżer urządzeń: {self.device_manager.__class__.__name__}",
+            f"Ścieżka urządzenia: {path}",
+            f"Mostek FS: {self.fs_bridge.__class__.__name__}",
+            f"Dostępne moduły terenu: {list(self.physics_engine.terrains.keys())}",
+            "-" * 40,
+        ]
+        self.console_info.setText("\n".join(lines))
 
     def toggle_connection(self):
-        if self.controller.device:
+        if getattr(self.device_manager, "device", None) or getattr(self.device_manager, "is_active", False):
             self.stop_terrain_simulation()
-            self.controller.close()
+            self.device_manager.close()
             self.btn_connect.setText("Połącz")
         else:
             path = self.device_combo.currentData()
             if not path:
                 return
-            ok, msg = self.controller.open_device(path)
+            ok, msg = self.device_manager.open_device(path)
             if ok:
                 self.btn_connect.setText("Rozłącz")
                 self.update_diagnostics(path)
@@ -934,28 +693,22 @@ class FFBMainWindow(QMainWindow):
         sign = "+" if value > 0 else ""
         self.lbl_value_badge.setText(f"{sign}{value} %  ({evdev_level})")
 
-        if self.controller.is_active and not self.sim_timer.isActive() and not self.autoffb_enabled:
+        if getattr(self.device_manager, "is_active", False) and not self.sim_timer.isActive() and not self.autoffb_enabled:
             self.apply_force()
 
     def apply_force(self):
-        if not self.controller.device:
-            return
         percent = self.slider_force.value()
         level = int((percent / 100.0) * 32767)
-        self.controller.apply_constant_force(level)
+        self.device_manager.send_constant_force(level)
 
     def stop_force(self):
-        self.controller.stop_constant_force()
+        self.device_manager.stop_force()
         self.slider_force.setValue(0)
 
     def closeEvent(self, event):
         self.stop_terrain_simulation()
-        self.controller.close()
-        if self.udp_sock:
-            try:
-                self.udp_sock.close()
-            except Exception:
-                pass
+        self.device_manager.close()
+        self.fs_bridge.close()
         super().closeEvent(event)
 
 
