@@ -5,4 +5,6 @@ __pycache__/
 .directory
 .venv/
 build/
+dist/
+*.spec
 maroffb_profiles.json

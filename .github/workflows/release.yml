@@ -1,0 +1,139 @@
+name: Release MaroFFB Studio v1.0
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-mods:
+    name: Tests & FS22/FS25 Mod Archives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install PySide6 PySide6-Addons evdev
+
+      - name: Run syntax check and unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python build.py check
+          python -m unittest discover -s tests -v
+          python build.py all
+
+      - name: Upload FS22 & FS25 mod ZIPs
+        uses: actions/upload-artifact@v4
+        with:
+          name: fs-mods
+          path: |
+            build/maroffb_fs22/FS22_maroFfb.zip
+            build/maroffb_fs25/FS25_maroFfb.zip
+
+  build-windows:
+    name: Build Windows Binary (.exe)
+    needs: test-and-mods
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install PySide6 PySide6-Addons pyinstaller
+
+      - name: Build mod archives & Windows executable
+        run: |
+          python build.py all
+          pyinstaller --noconfirm --onefile --windowed --name MaroFFB_Studio_Windows `
+            --add-data "build;build" `
+            --add-data "maroFfbCommon;maroFfbCommon" `
+            --add-data "portFs;portFs" `
+            --hidden-import osEngine.windows `
+            ffbGui.py
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binary
+          path: dist/MaroFFB_Studio_Windows.exe
+
+  build-linux:
+    name: Build Linux Binary
+    needs: test-and-mods
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install system & Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3
+          python -m pip install --upgrade pip
+          pip install PySide6 PySide6-Addons evdev pyinstaller
+
+      - name: Build mod archives & Linux binary
+        run: |
+          python build.py all
+          pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
+            --add-data "build:build" \
+            --add-data "maroFfbCommon:maroFfbCommon" \
+            --add-data "portFs:portFs" \
+            --hidden-import osEngine.linux \
+            ffbGui.py
+
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-binary
+          path: dist/MaroFFB_Studio_Linux
+
+  release:
+    name: Publish GitHub Release
+    needs: [test-and-mods, build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten release assets
+        run: |
+          mkdir -p final-assets
+          cp release-assets/fs-mods/FS22_maroFfb.zip final-assets/
+          cp release-assets/fs-mods/FS25_maroFfb.zip final-assets/
+          cp release-assets/windows-binary/MaroFFB_Studio_Windows.exe final-assets/
+          cp release-assets/linux-binary/MaroFFB_Studio_Linux final-assets/
+          chmod +x final-assets/MaroFFB_Studio_Linux
+          ls -lh final-assets/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            final-assets/MaroFFB_Studio_Windows.exe
+            final-assets/MaroFFB_Studio_Linux
+            final-assets/FS22_maroFfb.zip
+            final-assets/FS25_maroFfb.zip
