@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MaroFFB Studio
+Comment=Force Feedback, Shifter & Radio Bridge for Farming Simulator 22 & 25
+Exec=/usr/bin/maroffb-studio
+Terminal=false
+Categories=Game;Utility;
+Keywords=FarmingSimulator;FFB;ForceFeedback;Wheel;

@@ -3,9 +3,10 @@ import sys
 import os
 import json
 import platform
+import threading
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -57,9 +58,15 @@ from radioEngine.ad_guard import AdGuard
 from connectEngine.discovery import GameDiscovery, GameEntry, GamePlatform
 from connectEngine.installer import ModInstaller, InstallStatus
 from connectEngine.protocol import MaroProtocol
+from connectEngine.version import APP_VERSION
+from connectEngine.updater import GitHubUpdater, UpdateInfo
 
 
 class FFBMainWindow(QMainWindow):
+    _sig_update_checked = Signal(object, bool)
+    _sig_update_progress = Signal(int, str)
+    _sig_update_finished = Signal(bool, str)
+
     def __init__(self):
         super().__init__()
         # Inicjalizacja modularnych silników OS, FS i FFB
@@ -77,11 +84,17 @@ class FFBMainWindow(QMainWindow):
         # Banner reklamowy — widoczny/ukryty przez GUI
         self._ad_banner_visible = False
 
-        # Connect Engine — wykrywanie gier i instalacja modów
+        # Connect Engine — wykrywanie gier, instalacja modów i auto-aktualizacje
         self.game_discovery = GameDiscovery()
         self.mod_installer = ModInstaller()
         self.maro_protocol = MaroProtocol()
+        self.updater = GitHubUpdater(current_version=APP_VERSION)
+        self._pending_update: UpdateInfo | None = None
         self._discovered_games: list = []   # List[GameEntry]
+
+        self._sig_update_checked.connect(self._on_update_checked_ui)
+        self._sig_update_progress.connect(self._on_update_progress_ui)
+        self._sig_update_finished.connect(self._on_update_finished_ui)
 
         self.autoffb_enabled = True
         self.manual_sim_speed = 30.0
@@ -129,6 +142,9 @@ class FFBMainWindow(QMainWindow):
         self.host_broadcast_timer.start()
         self.radio_state_timer.start()
         self.ad_guard_timer.start()
+
+        # Automatyczne sprawdzenie aktualizacji na GitHub po starcie aplikacji
+        QTimer.singleShot(2500, lambda: self._check_for_updates(silent=True))
 
         # Podepnij AdGuard do przeglądarki pierwszego slotu (jeśli WebEngine dostępny)
         if WEBENGINE_AVAILABLE and self.radio_engine.slots:
@@ -1706,6 +1722,146 @@ class FFBMainWindow(QMainWindow):
 
         c_layout.addLayout(btn_row)
         layout.addWidget(card, stretch=1)
+
+        # Karta automatycznych aktualizacji z GitHub
+        upd_card = QFrame()
+        upd_card.setObjectName("Card")
+        u_layout = QVBoxLayout(upd_card)
+        u_layout.setContentsMargins(20, 14, 20, 14)
+        u_layout.setSpacing(10)
+
+        u_top = QHBoxLayout()
+        u_title = QLabel("Aktualizacje MaroFFB Studio (GitHub Releases)")
+        u_title.setObjectName("SectionHeader")
+        u_top.addWidget(u_title)
+        u_top.addStretch()
+
+        self.lbl_update_version = QLabel(f"Wersja: v{APP_VERSION}")
+        self.lbl_update_version.setObjectName("ValueBadge")
+        u_top.addWidget(self.lbl_update_version)
+        u_layout.addLayout(u_top)
+
+        self.lbl_update_status = QLabel("Sprawdzanie dostępności nowej wersji na GitHub...")
+        self.lbl_update_status.setObjectName("MutedLabel")
+        u_layout.addWidget(self.lbl_update_status)
+
+        self.prog_update = QProgressBar()
+        self.prog_update.setRange(0, 100)
+        self.prog_update.setValue(0)
+        self.prog_update.setVisible(False)
+        u_layout.addWidget(self.prog_update)
+
+        u_btns = QHBoxLayout()
+        u_btns.setSpacing(10)
+
+        self.btn_check_update = QPushButton("🔄 Sprawdź aktualizacje (GitHub)")
+        self.btn_check_update.setCursor(Qt.PointingHandCursor)
+        self.btn_check_update.clicked.connect(lambda: self._check_for_updates(silent=False))
+        u_btns.addWidget(self.btn_check_update)
+
+        self.btn_apply_update = QPushButton("⬇️ Pobierz i zaktualizuj")
+        self.btn_apply_update.setObjectName("SuccessButton")
+        self.btn_apply_update.setCursor(Qt.PointingHandCursor)
+        self.btn_apply_update.setEnabled(False)
+        self.btn_apply_update.clicked.connect(self._download_and_apply_update)
+        u_btns.addWidget(self.btn_apply_update)
+        u_btns.addStretch()
+
+        u_layout.addLayout(u_btns)
+        layout.addWidget(upd_card)
+
+    def _check_for_updates(self, silent: bool = False):
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(False)
+        if hasattr(self, "lbl_update_status"):
+            self.lbl_update_status.setText("Łączenie z github.com/AlicjaPathl/MaroFfb...")
+
+        def _worker():
+            info = self.updater.check_for_update()
+            self._sig_update_checked.emit(info, silent)
+
+        threading.Thread(target=_worker, daemon=True, name="MaroUpdateCheck").start()
+
+    def _on_update_checked_ui(self, info: UpdateInfo, silent: bool):
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(True)
+
+        if info.error:
+            if hasattr(self, "lbl_update_status"):
+                self.lbl_update_status.setText(f"Nie udało się sprawdzić aktualizacji: {info.error}")
+            if not silent:
+                self.append_log(f"Błąd sprawdzania aktualizacji GitHub: {info.error}")
+            return
+
+        if info.available:
+            self._pending_update = info
+            asset_desc = f" ({info.asset_name})" if info.asset_name else ""
+            if hasattr(self, "lbl_update_status"):
+                self.lbl_update_status.setText(
+                    f"✨ Dostępna nowa wersja: v{info.latest_version}{asset_desc}"
+                )
+            if hasattr(self, "btn_apply_update"):
+                self.btn_apply_update.setEnabled(bool(info.asset_url))
+            self.append_log(f"Znaleziono nową wersję MaroFFB Studio v{info.latest_version} na GitHub.")
+
+            if info.asset_url:
+                reply = QMessageBox.question(
+                    self,
+                    "Dostępna aktualizacja MaroFFB Studio",
+                    f"Dostępna jest nowa wersja v{info.latest_version} (obecna: v{info.current_version}).\n"
+                    f"Pakiet: {info.asset_name}\n\n"
+                    "Czy chcesz teraz automatycznie pobrać i zainstalować aktualizację?",
+                    QMessageBox.Yes | QMessageBox.No,
+                )
+                if reply == QMessageBox.Yes:
+                    self._download_and_apply_update()
+        else:
+            self._pending_update = None
+            if hasattr(self, "lbl_update_status"):
+                self.lbl_update_status.setText(
+                    f"✓ Masz najnowszą wersję (v{info.current_version})."
+                )
+            if hasattr(self, "btn_apply_update"):
+                self.btn_apply_update.setEnabled(False)
+            if not silent:
+                self.append_log(f"Aplikacja jest aktualna (v{info.current_version}).")
+
+    def _download_and_apply_update(self):
+        info = self._pending_update
+        if not info or not info.asset_url:
+            return
+        self.btn_apply_update.setEnabled(False)
+        self.btn_check_update.setEnabled(False)
+        self.prog_update.setVisible(True)
+        self.prog_update.setValue(0)
+        self.lbl_update_status.setText(f"Pobieranie {info.asset_name}...")
+
+        def _worker():
+            try:
+                path = self.updater.download_asset(
+                    info.asset_url,
+                    info.asset_name,
+                    progress_cb=lambda pct, msg: self._sig_update_progress.emit(pct, msg),
+                )
+                should_quit, msg = self.updater.apply_update(path)
+                self._sig_update_finished.emit(should_quit, msg)
+            except Exception as exc:
+                self._sig_update_finished.emit(False, f"Błąd aktualizacji: {exc}")
+
+        threading.Thread(target=_worker, daemon=True, name="MaroUpdateDownload").start()
+
+    def _on_update_progress_ui(self, pct: int, msg: str):
+        self.prog_update.setValue(pct)
+        self.lbl_update_status.setText(msg)
+
+    def _on_update_finished_ui(self, should_quit: bool, msg: str):
+        self.btn_check_update.setEnabled(True)
+        self.lbl_update_status.setText(msg)
+        self.append_log(msg)
+        if should_quit:
+            QApplication.quit()
+        else:
+            self.btn_apply_update.setEnabled(self._pending_update is not None)
 
     def _scan_games(self):
         self._discovered_games = self.game_discovery.scan()

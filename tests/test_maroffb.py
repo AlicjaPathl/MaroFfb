@@ -95,6 +95,27 @@ class TestMaroFfbV1(unittest.TestCase):
             self.assertEqual(bridge.active_game, "FS25")
             self.assertEqual(data["speed"], 18.0)
 
+    def test_updater_version_and_asset_selection(self):
+        from connectEngine.updater import parse_version, select_best_asset
+
+        self.assertGreater(parse_version("v1.0.1"), parse_version("1.0.0"))
+        self.assertGreater(parse_version("1.2.0"), parse_version("v1.0.9"))
+        self.assertEqual(parse_version("v1.0.0"), (1, 0, 0))
+
+        assets = [
+            {"name": "MaroFFB_Studio_Windows.exe", "browser_download_url": "https://ex/win.exe", "size": 10},
+            {"name": "MaroFFB_Studio_Setup.exe", "browser_download_url": "https://ex/setup.exe", "size": 20},
+            {"name": "maroffb-studio_1.0.1_amd64.deb", "browser_download_url": "https://ex/pkg.deb", "size": 30},
+            {"name": "maroffb-studio-1.0.1-1.x86_64.rpm", "browser_download_url": "https://ex/pkg.rpm", "size": 40},
+            {"name": "maroffb-studio-1.0.1-1-x86_64.pkg.tar.zst", "browser_download_url": "https://ex/pkg.zst", "size": 50},
+            {"name": "MaroFFB_Studio_Linux", "browser_download_url": "https://ex/linux", "size": 60},
+        ]
+        self.assertEqual(select_best_asset(assets, "win_setup")[0], "MaroFFB_Studio_Setup.exe")
+        self.assertEqual(select_best_asset(assets, "deb")[0], "maroffb-studio_1.0.1_amd64.deb")
+        self.assertEqual(select_best_asset(assets, "rpm")[0], "maroffb-studio-1.0.1-1.x86_64.rpm")
+        self.assertEqual(select_best_asset(assets, "arch")[0], "maroffb-studio-1.0.1-1-x86_64.pkg.tar.zst")
+        self.assertEqual(select_best_asset(assets, "linux_bin")[0], "MaroFFB_Studio_Linux")
+
 
 if __name__ == "__main__":
     unittest.main()
