@@ -294,7 +294,6 @@ class FSBridge:
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.write(json_str)
                 os.replace(tmp, p)
-                break
             except Exception:
                 pass
 

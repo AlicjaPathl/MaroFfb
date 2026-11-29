@@ -891,8 +891,10 @@ class FFBMainWindow(QMainWindow):
         # Reklama
         if is_ad and not self._ad_banner_visible:
             self._show_ad_banner(ad_by, ad_rem_ms)
+            self.ad_guard.pause_playback()
         elif not is_ad and self._ad_banner_visible:
             self._hide_ad_banner()
+            self.ad_guard.resume_at(pos_ms + self.radio_sync_state.ping_offset_ms)
 
         # Automatyczne odtwarzanie u klienta (jeśli zalogowany do YT)
         if url and not is_host and self.radio_mode == "CLIENT" and WEBENGINE_AVAILABLE:
@@ -934,10 +936,9 @@ class FFBMainWindow(QMainWindow):
             QTimer.singleShot(3000, _seek_after_load)
 
     def _ad_guard_tick(self):
-        """Co 1s sprawdza reklamę w przeglądarce (tylko HOST)."""
-        if self.radio_mode == "HOST":
-            self.ad_guard.set_host(True)
-            self.ad_guard.tick()
+        """Co 1s sprawdza reklamę w przeglądarce (HOST i CLIENT)."""
+        self.ad_guard.set_host(self.radio_mode == "HOST")
+        self.ad_guard.tick()
 
     def _on_radio_track_change(self, title: str, url: str, pos_ms: float, playing: bool):
         """Callback AdGuard — zmiana tytułu/URL."""
