@@ -5,9 +5,14 @@ Works on both Windows and Linux without requiring GNU Make or `find`.
 """
 
 import argparse
+import datetime
+import hashlib
+import json
 import os
+import platform
 import py_compile
 import shutil
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -122,6 +127,136 @@ def validate_mod(target: str) -> bool:
     return True
 
 
+def build_release_time() -> int:
+    """
+    Build all available release artifacts into build/releas-time/:
+      - FS22_maroFfb.zip & FS25_maroFfb.zip (validated)
+      - Windows EXE (+ Inno Setup if installed) or Linux binary (+ DEB/RPM/AppImage/Flatpak/Arch if tools exist)
+      - RELEASE_NOTES.md, sbom.cdx.json, SHA256SUMS.txt
+    """
+    from connectEngine.version import APP_NAME, APP_VERSION
+
+    out_dir = BUILD_DIR / "releas-time"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Build & validate FS22 / FS25 mods
+    for tgt in ("fs22", "fs25"):
+        zip_path = build_mod(tgt)
+        if not validate_mod(tgt):
+            return 1
+        shutil.copy2(zip_path, out_dir / zip_path.name)
+
+    # 2. Build desktop binary via PyInstaller (if available)
+    sys_name = platform.system()
+    sep = ";" if sys_name == "Windows" else ":"
+    pyinstaller_ok = subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--version"],
+        capture_output=True,
+        text=True,
+    ).returncode == 0
+
+    if pyinstaller_ok:
+        if sys_name == "Windows":
+            cmd = [
+                sys.executable, "-m", "PyInstaller",
+                "--noconfirm", "--onefile", "--windowed",
+                "--name", "MaroFFB_Studio_Windows",
+                "--distpath", str(out_dir),
+                "--workpath", str(BUILD_DIR / "pyinstaller_work"),
+                "--specpath", str(BUILD_DIR),
+                "--add-data", f"build{sep}build",
+                "--add-data", f"maroFfbCommon{sep}maroFfbCommon",
+                "--add-data", f"portFs{sep}portFs",
+                "--hidden-import", "osEngine.windows",
+                "ffbGui.py",
+            ]
+            res = subprocess.run(cmd, cwd=str(ROOT_DIR))
+            if res.returncode != 0:
+                print("[WARN] PyInstaller Windows build failed.")
+            else:
+                # Optional Inno Setup if installed locally
+                iscc = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
+                if iscc.is_file():
+                    iss_res = subprocess.run(
+                        [str(iscc), f"/DMyAppVersion={APP_VERSION}", f"/O{out_dir}", str(ROOT_DIR / "packaging" / "windows_installer.iss")],
+                        cwd=str(ROOT_DIR),
+                    )
+                    if iss_res.returncode != 0:
+                        print("[WARN] Inno Setup build failed.")
+        elif sys_name == "Linux":
+            cmd = [
+                sys.executable, "-m", "PyInstaller",
+                "--noconfirm", "--onefile",
+                "--name", "MaroFFB_Studio_Linux",
+                "--distpath", str(out_dir),
+                "--workpath", str(BUILD_DIR / "pyinstaller_work"),
+                "--specpath", str(BUILD_DIR),
+                "--add-data", f"build{sep}build",
+                "--add-data", f"maroFfbCommon{sep}maroFfbCommon",
+                "--add-data", f"portFs{sep}portFs",
+                "--hidden-import", "osEngine.linux",
+                "ffbGui.py",
+            ]
+            res = subprocess.run(cmd, cwd=str(ROOT_DIR))
+            linux_bin = out_dir / "MaroFFB_Studio_Linux"
+            if res.returncode == 0 and linux_bin.is_file():
+                for script_rel in (
+                    "packaging/build_deb.sh",
+                    "packaging/build_rpm.sh",
+                    "packaging/appimage/build_appimage.sh",
+                ):
+                    script_p = ROOT_DIR / script_rel
+                    if script_p.is_file():
+                        subprocess.run(["bash", str(script_p), APP_VERSION, str(linux_bin)], cwd=str(ROOT_DIR))
+                pkg_dir = ROOT_DIR / "dist" / "packages"
+                if pkg_dir.is_dir():
+                    for f in pkg_dir.iterdir():
+                        if f.is_file():
+                            shutil.copy2(f, out_dir / f.name)
+    else:
+        print("[INFO] PyInstaller nie jest zainstalowany w tym środowisku — pominięto binarkę desktopową.")
+
+    # 3. Copy RELEASE_NOTES.md & generate SBOM
+    notes = ROOT_DIR / "RELEASE_NOTES.md"
+    if notes.is_file():
+        shutil.copy2(notes, out_dir / "RELEASE_NOTES.md")
+
+    bom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "component": {"type": "application", "name": APP_NAME, "version": APP_VERSION},
+        },
+        "components": [
+            {"type": "library", "name": "PySide6", "version": ">=6.5.0"},
+            {"type": "library", "name": "PySide6-Addons", "version": ">=6.5.0"},
+            {"type": "library", "name": "evdev", "version": ">=1.6.0"},
+        ],
+    }
+    (out_dir / "sbom.cdx.json").write_text(json.dumps(bom, indent=2), encoding="utf-8")
+
+    # 4. Generate SHA256SUMS.txt (excluding itself)
+    sums_lines = []
+    for item in sorted(out_dir.iterdir()):
+        if item.is_file() and item.name != "SHA256SUMS.txt":
+            h = hashlib.sha256()
+            with open(item, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            sums_lines.append(f"{h.hexdigest()}  {item.name}")
+    (out_dir / "SHA256SUMS.txt").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+
+    print(f"\n[RELEASE-TIME READY] Output directory: {out_dir}")
+    for item in sorted(out_dir.iterdir()):
+        if item.is_file():
+            print(f"  - {item.name} ({item.stat().st_size} bytes)")
+    return 0
+
+
 def check_syntax() -> bool:
     """Validate Python and XML syntax across the entire project."""
     ignored = {"__pycache__", "build", ".venv", ".git"}
@@ -191,7 +326,7 @@ def main() -> int:
         "action",
         nargs="?",
         default="all",
-        choices=["all", "fs22", "fs25", "check", "validate", "clean", "install", "install-fs22", "install-fs25"],
+        choices=["all", "fs22", "fs25", "check", "validate", "release-all", "clean", "install", "install-fs22", "install-fs25"],
         help="Build action to execute (default: all)",
     )
     args = parser.parse_args()
@@ -205,6 +340,8 @@ def main() -> int:
         build_mod("fs22")
         build_mod("fs25")
         return 0 if (validate_mod("fs22") and validate_mod("fs25")) else 1
+    if args.action == "release-all":
+        return build_release_time()
     if args.action == "install":
         return install_mods(None)
     if args.action == "install-fs22":

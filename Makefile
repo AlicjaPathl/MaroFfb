@@ -10,9 +10,17 @@ COMMON_FILES := $(shell find $(COMMON_SRC) -type f 2>/dev/null)
 FS22_PORT_FILES := $(shell find $(PORT_FS22_DIR) -type f ! -name "port.mk" 2>/dev/null)
 FS25_PORT_FILES := $(shell find $(PORT_FS25_DIR) -type f ! -name "port.mk" 2>/dev/null)
 
-.PHONY: all clean fs22 fs25 maroffb maroffb_fs22 maroffb_fs25 add add_fs22 add_fs25 check
+PYTHON := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts/python.exe; elif [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
-all: fs22 fs25
+.PHONY: all mods clean fs22 fs25 maroffb maroffb_fs22 maroffb_fs25 add add_fs22 add_fs25 check validate
+
+all:
+	@$(PYTHON) build.py release-all
+
+mods: fs22 fs25
+
+validate:
+	@$(PYTHON) build.py validate
 
 fs22: $(PORT_FS22_ZIP)
 maroffb_fs22: fs22
