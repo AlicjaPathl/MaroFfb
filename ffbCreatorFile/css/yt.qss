@@ -1,0 +1,123 @@
+/* YT Playlist & Music Player Theme */
+QMainWindow {
+    background-color: #0c0e14;
+}
+
+QWidget#CentralWidget {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #090a0f, stop:1 #131722);
+}
+
+/* Header & Typography */
+QLabel#YTTitle {
+    color: #f8fafc;
+    font-size: 22px;
+    font-weight: 800;
+}
+
+QLabel#YTBadge {
+    background-color: #ef4444;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 4px;
+    letter-spacing: 0.5px;
+}
+
+QLabel#YTHint {
+    color: #94a3b8;
+    font-size: 12px;
+}
+
+/* Navigation & Action Bar */
+QFrame#ActionBar {
+    background-color: #12151f;
+    border: 1px solid #1e2638;
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+
+QPushButton#NavBtn {
+    background-color: #1c2130;
+    color: #cbd5e1;
+    border: 1px solid #2a3449;
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#NavBtn:hover {
+    background-color: #272f44;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+QPushButton#NavBtnPrimary {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #dc2626, stop:1 #ef4444);
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 16px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QPushButton#NavBtnPrimary:hover {
+    background: #b91c1c;
+}
+
+/* Quick Playlists Sidebar */
+QFrame#SidebarCard {
+    background-color: #12151f;
+    border: 1px solid #1e2638;
+    border-radius: 10px;
+    padding: 10px;
+}
+
+QListWidget#QuickList {
+    background-color: transparent;
+    border: none;
+    outline: none;
+}
+
+QListWidget#QuickList::item {
+    background-color: #181d2a;
+    border: 1px solid #232c3f;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 5px;
+    color: #cbd5e1;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QListWidget#QuickList::item:hover {
+    background-color: #202738;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+
+QListWidget#QuickList::item:selected {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7f1d1d, stop:1 #991b1b);
+    border: 1px solid #ef4444;
+    color: #ffffff;
+}
+
+/* Bottom Player Bar */
+QFrame#PlayerBar {
+    background-color: #0e1118;
+    border-top: 1px solid #1e2638;
+    padding: 10px 20px;
+}
+
+QLabel#PlayerTitle {
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QLabel#PlayerSub {
+    color: #64748b;
+    font-size: 11px;
+}

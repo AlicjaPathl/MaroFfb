@@ -11,6 +11,14 @@ MaroFFB.splitterOffset = 0      -- 0, 6, 12, 18
 MaroFFB.currentPhysicalGear = 0 -- 0 (Neutral), 1..8
 MaroFFB.isMenuOpen = false
 
+-- Shared Music State (Multiplayer Synchronized)
+MaroFFB.musicTrack = ""
+MaroFFB.musicUrl = ""
+MaroFFB.musicTimeSec = 0
+MaroFFB.musicIsPlaying = false
+MaroFFB.musicSender = ""
+MaroFFB.musicLastUpdate = 0
+
 -- Ultra-low latency telemetry file path in RAM
 MaroFFB.shmPath = "/dev/shm/maroffb_telemetry.json"
 MaroFFB.lastTelemetryTime = 0
@@ -166,6 +174,50 @@ function MaroFFB.applyTargetGear(vehicle)
     end
 end
 
+function MaroFFB.onMusicSyncReceived(trackName, ytUrl, trackPositionSec, isPlaying, senderName)
+    MaroFFB.musicTrack = trackName or ""
+    MaroFFB.musicUrl = ytUrl or ""
+    MaroFFB.musicTimeSec = trackPositionSec or 0
+    MaroFFB.musicIsPlaying = isPlaying and true or false
+    MaroFFB.musicSender = senderName or ""
+    MaroFFB.musicLastUpdate = g_time
+    print(string.format("MaroFFB Sync: '%s' [%.0fs] from %s (playing: %s)", trackName, trackPositionSec, senderName, tostring(isPlaying)))
+end
+
+function MaroFFB.readAppMusicCommand()
+    -- Checks if local ffbGui YT tab requested to broadcast a song to all players
+    local cmdPaths = {
+        "Z:/dev/shm/maroffb_music_cmd.json",
+        "/dev/shm/maroffb_music_cmd.json"
+    }
+    if getUserProfileAppPath ~= nil then
+        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_music_cmd.json")
+    end
+
+    for _, p in ipairs(cmdPaths) do
+        local f = io.open(p, "r")
+        if f ~= nil then
+            local content = f:read("*all")
+            f:close()
+            os.remove(p) -- Remove command once consumed
+
+            if content ~= nil and content ~= "" then
+                -- Parse simple JSON fields
+                local track = content:match('"track"%s*:%s*"([^"]+)"') or ""
+                local url = content:match('"url"%s*:%s*"([^"]+)"') or ""
+                local pos = tonumber(content:match('"pos"%s*:%s*([%d%.]+)')) or 0
+                local playing = content:find('"playing"%s*:%s*true') ~= nil
+                local sender = g_currentMission.playerNickname or "Driver"
+
+                if MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
+                    MaroMusicSyncEvent.sendEvent(track, url, pos, playing, sender)
+                end
+                break
+            end
+        end
+    end
+end
+
 -- ==========================================
 -- UPDATE: TELEMETRY STREAMING (~1 ms Latency)
 -- ==========================================
@@ -175,6 +227,7 @@ function MaroFFB:onUpdate(dt)
         -- Update telemetry every ~20ms (50 Hz)
         if currentTime - MaroFFB.lastTelemetryTime >= 20 then
             MaroFFB.lastTelemetryTime = currentTime
+            MaroFFB.readAppMusicCommand()
             MaroFFB.exportTelemetry(self)
         end
     end
@@ -206,9 +259,16 @@ function MaroFFB.exportTelemetry(vehicle)
         avgSlip = avgSlip / wheelCount
     end
 
+    -- Advance position locally if playing
+    local currentTrackPos = MaroFFB.musicTimeSec
+    if MaroFFB.musicIsPlaying and MaroFFB.musicLastUpdate > 0 then
+        currentTrackPos = currentTrackPos + ((g_time - MaroFFB.musicLastUpdate) / 1000.0)
+    end
+
     local jsonStr = string.format(
-        '{"speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "time": %d, "game": "FS25"}\n',
-        speed, rpm, gear, MaroFFB.currentPhysicalGear, MaroFFB.splitterOffset, mass, avgSlip, g_time
+        '{"speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "time": %d, "game": "FS25", "musicTrack": "%s", "musicUrl": "%s", "musicPos": %.1f, "musicPlaying": %s, "musicSender": "%s"}\n',
+        speed, rpm, gear, MaroFFB.currentPhysicalGear, MaroFFB.splitterOffset, mass, avgSlip, g_time,
+        MaroFFB.musicTrack, MaroFFB.musicUrl, currentTrackPos, tostring(MaroFFB.musicIsPlaying), MaroFFB.musicSender
     )
 
     -- Try multiple paths: Z:/dev/shm (Wine/Proton to Linux RAM), /dev/shm (native Linux), and modSettings
@@ -257,6 +317,16 @@ function MaroFFB:onDraw(dt)
     -- Reset state
     setTextAlignment(RenderText.ALIGN_LEFT)
     setTextColor(1, 1, 1, 1)
+
+    -- Wspólne radio / muzyka synchronizowana
+    if MaroFFB.musicTrack ~= "" then
+        local radioText = string.format("♪ Radio: %s (od %s) [%.0fs]", MaroFFB.musicTrack, MaroFFB.musicSender, currentTrackPos)
+        setTextColor(0.94, 0.27, 0.27, 1.0)
+        setTextAlignment(RenderText.ALIGN_RIGHT)
+        renderText(0.97, 0.045, 0.018, radioText)
+        setTextAlignment(RenderText.ALIGN_LEFT)
+        setTextColor(1, 1, 1, 1)
+    end
 
     -- 2. MENU USTAWIEŃ POD CTRL + / (Styl Courseplay / Dark Overlay)
     if MaroFFB.isMenuOpen then

@@ -1,6 +1,6 @@
 --
 -- maroFfb.lua
--- Core logic for MaroFFB mod in Farming Simulator 22
+-- Core logic for MaroFFB mod in Farming Simulator 25
 --
 
 MaroFFB = {}
@@ -10,6 +10,14 @@ MaroFFB.SPEC_NAME = g_currentModName .. ".MaroFFB"
 MaroFFB.splitterOffset = 0      -- 0, 6, 12, 18
 MaroFFB.currentPhysicalGear = 0 -- 0 (Neutral), 1..8
 MaroFFB.isMenuOpen = false
+
+-- Shared Music State (Multiplayer Synchronized)
+MaroFFB.musicTrack = ""
+MaroFFB.musicUrl = ""
+MaroFFB.musicTimeSec = 0
+MaroFFB.musicIsPlaying = false
+MaroFFB.musicSender = ""
+MaroFFB.musicLastUpdate = 0
 
 -- Ultra-low latency telemetry file path in RAM
 MaroFFB.shmPath = "/dev/shm/maroffb_telemetry.json"
@@ -95,11 +103,11 @@ function MaroFFB:actionEventToggleMenu(actionName, keyStatus, arg3, arg4, arg5)
 end
 
 function MaroFFB:actionEventPhysicalGear(actionName, inputValue, gearIndex, isAnalog)
-    -- Key pressed down
+    -- If key is pressed down (inputValue > 0.5)
     if inputValue > 0.5 then
         MaroFFB.currentPhysicalGear = gearIndex
     else
-        -- Released -> return to Neutral (0)
+        -- If released, return to Neutral (0)
         if MaroFFB.currentPhysicalGear == gearIndex then
             MaroFFB.currentPhysicalGear = 0
         end
@@ -129,16 +137,19 @@ function MaroFFB.applyTargetGear(vehicle)
         -- Gear 2 = N (Neutral, Clutch / Disengage)
         -- Gear 3 = R (Reverse, Direction = -1)
         if physGear == 1 then
+            -- D (Drive)
             if vehicle.setDirectionChange ~= nil then
                 vehicle:setDirectionChange(1)
             elseif motor.changeDirection ~= nil then
                 motor:changeDirection(1)
             end
         elseif physGear == 2 then
+            -- N (Neutral)
             if motor.selectGear ~= nil then
                 motor:selectGear(0, true)
             end
         elseif physGear == 3 then
+            -- R (Reverse)
             if vehicle.setDirectionChange ~= nil then
                 vehicle:setDirectionChange(-1)
             elseif motor.changeDirection ~= nil then
@@ -163,14 +174,60 @@ function MaroFFB.applyTargetGear(vehicle)
     end
 end
 
+function MaroFFB.onMusicSyncReceived(trackName, ytUrl, trackPositionSec, isPlaying, senderName)
+    MaroFFB.musicTrack = trackName or ""
+    MaroFFB.musicUrl = ytUrl or ""
+    MaroFFB.musicTimeSec = trackPositionSec or 0
+    MaroFFB.musicIsPlaying = isPlaying and true or false
+    MaroFFB.musicSender = senderName or ""
+    MaroFFB.musicLastUpdate = g_time
+    print(string.format("MaroFFB Sync: '%s' [%.0fs] from %s (playing: %s)", trackName, trackPositionSec, senderName, tostring(isPlaying)))
+end
+
+function MaroFFB.readAppMusicCommand()
+    -- Checks if local ffbGui YT tab requested to broadcast a song to all players
+    local cmdPaths = {
+        "Z:/dev/shm/maroffb_music_cmd.json",
+        "/dev/shm/maroffb_music_cmd.json"
+    }
+    if getUserProfileAppPath ~= nil then
+        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_music_cmd.json")
+    end
+
+    for _, p in ipairs(cmdPaths) do
+        local f = io.open(p, "r")
+        if f ~= nil then
+            local content = f:read("*all")
+            f:close()
+            os.remove(p) -- Remove command once consumed
+
+            if content ~= nil and content ~= "" then
+                -- Parse simple JSON fields
+                local track = content:match('"track"%s*:%s*"([^"]+)"') or ""
+                local url = content:match('"url"%s*:%s*"([^"]+)"') or ""
+                local pos = tonumber(content:match('"pos"%s*:%s*([%d%.]+)')) or 0
+                local playing = content:find('"playing"%s*:%s*true') ~= nil
+                local sender = g_currentMission.playerNickname or "Driver"
+
+                if MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
+                    MaroMusicSyncEvent.sendEvent(track, url, pos, playing, sender)
+                end
+                break
+            end
+        end
+    end
+end
+
 -- ==========================================
 -- UPDATE: TELEMETRY STREAMING (~1 ms Latency)
 -- ==========================================
 function MaroFFB:onUpdate(dt)
     if self.isClient and g_currentMission.controlledVehicle == self then
         local currentTime = g_time
+        -- Update telemetry every ~20ms (50 Hz)
         if currentTime - MaroFFB.lastTelemetryTime >= 20 then
             MaroFFB.lastTelemetryTime = currentTime
+            MaroFFB.readAppMusicCommand()
             MaroFFB.exportTelemetry(self)
         end
     end
@@ -187,6 +244,7 @@ function MaroFFB.exportTelemetry(vehicle)
     local gear = motor ~= nil and motor.gear or 0
     local mass = vehicle:getTotalMass() or 1.0
 
+    -- Extract wheel slip and terrain contact
     local avgSlip = 0
     local wheelCount = 0
     if vehicle.getWheels ~= nil then
@@ -201,9 +259,16 @@ function MaroFFB.exportTelemetry(vehicle)
         avgSlip = avgSlip / wheelCount
     end
 
+    -- Advance position locally if playing
+    local currentTrackPos = MaroFFB.musicTimeSec
+    if MaroFFB.musicIsPlaying and MaroFFB.musicLastUpdate > 0 then
+        currentTrackPos = currentTrackPos + ((g_time - MaroFFB.musicLastUpdate) / 1000.0)
+    end
+
     local jsonStr = string.format(
-        '{"speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "time": %d, "game": "FS22"}\n',
-        speed, rpm, gear, MaroFFB.currentPhysicalGear, MaroFFB.splitterOffset, mass, avgSlip, g_time
+        '{"speed": %.2f, "rpm": %.0f, "gear": %d, "physGear": %d, "splitter": %d, "mass": %.1f, "slip": %.3f, "time": %d, "game": "FS22", "musicTrack": "%s", "musicUrl": "%s", "musicPos": %.1f, "musicPlaying": %s, "musicSender": "%s"}\n',
+        speed, rpm, gear, MaroFFB.currentPhysicalGear, MaroFFB.splitterOffset, mass, avgSlip, g_time,
+        MaroFFB.musicTrack, MaroFFB.musicUrl, currentTrackPos, tostring(MaroFFB.musicIsPlaying), MaroFFB.musicSender
     )
 
     -- Try multiple paths: Z:/dev/shm (Wine/Proton to Linux RAM), /dev/shm (native Linux), and modSettings
@@ -238,20 +303,32 @@ function MaroFFB:onDraw(dt)
         return
     end
 
-    -- 1. HUD W PRAWYM DOLNYM ROGU EKRANU (FS22)
+    -- 1. HUD W PRAWYM DOLNYM ROGU EKRANU
+    -- Pozycja: X = 0.94, Y = 0.02
     local hudText = string.format("+%d", MaroFFB.splitterOffset)
     local physText = MaroFFB.currentPhysicalGear > 0 and tostring(MaroFFB.currentPhysicalGear) or "N"
     local totalGear = MaroFFB.currentPhysicalGear > 0 and (MaroFFB.splitterOffset + MaroFFB.currentPhysicalGear) or 0
     local fullDisplay = string.format("Splitter: %s | Fiz: %s (Bieg %d)", hudText, physText, totalGear)
 
-    setTextColor(0.22, 0.74, 0.97, 1.0)
+    setTextColor(0.22, 0.74, 0.97, 1.0) -- Light Blue (#38bdf8)
     setTextAlignment(RenderText.ALIGN_RIGHT)
     renderText(0.97, 0.02, 0.022, fullDisplay)
 
+    -- Reset state
     setTextAlignment(RenderText.ALIGN_LEFT)
     setTextColor(1, 1, 1, 1)
 
-    -- 2. MENU USTAWIEŃ POD CTRL + / (FS22)
+    -- Wspólne radio / muzyka synchronizowana
+    if MaroFFB.musicTrack ~= "" then
+        local radioText = string.format("♪ Radio: %s (od %s) [%.0fs]", MaroFFB.musicTrack, MaroFFB.musicSender, currentTrackPos)
+        setTextColor(0.94, 0.27, 0.27, 1.0)
+        setTextAlignment(RenderText.ALIGN_RIGHT)
+        renderText(0.97, 0.045, 0.018, radioText)
+        setTextAlignment(RenderText.ALIGN_LEFT)
+        setTextColor(1, 1, 1, 1)
+    end
+
+    -- 2. MENU USTAWIEŃ POD CTRL + / (Styl Courseplay / Dark Overlay)
     if MaroFFB.isMenuOpen then
         MaroFFB.drawSettingsMenu()
     end
@@ -263,12 +340,15 @@ function MaroFFB.drawSettingsMenu()
     local w = 0.30
     local h = 0.30
 
+    -- Background Overlay Box
     drawFilledRect(x, y, w, h, 0.07, 0.09, 0.13, 0.92)
 
+    -- Header
     setTextColor(0.22, 0.74, 0.97, 1.0)
     setTextAlignment(RenderText.ALIGN_CENTER)
-    renderText(x + w * 0.5, y + h - 0.035, 0.024, "=== MaroFFB Ustawienia (FS22) ===")
+    renderText(x + w * 0.5, y + h - 0.035, 0.024, "=== MaroFFB Ustawienia ===")
 
+    -- Options
     setTextColor(1, 1, 1, 1)
     setTextAlignment(RenderText.ALIGN_LEFT)
     local lineY = y + h - 0.08
@@ -283,6 +363,7 @@ function MaroFFB.drawSettingsMenu()
     setTextColor(0.58, 0.64, 0.72, 1.0)
     renderText(x + 0.02, lineY, 0.015, "Wcisnij [Ctrl + /], aby zamknac to okno.")
 
+    -- Reset
     setTextColor(1, 1, 1, 1)
     setTextAlignment(RenderText.ALIGN_LEFT)
 end

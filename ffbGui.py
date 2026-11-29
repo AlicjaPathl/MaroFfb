@@ -24,6 +24,10 @@ from PySide6.QtWidgets import (
 from osEngine import get_device_manager, FSBridge
 from ffbEngine.engine import FFBPhysicsEngine
 
+from PySide6.QtCore import QUrl
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+
 
 class FFBMainWindow(QMainWindow):
     def __init__(self):
@@ -88,22 +92,27 @@ class FFBMainWindow(QMainWindow):
         self.init_tab_fs()
         self.tabs.addTab(self.tab_fs, "Telemetria Gry (Live)")
 
-        # Tab 2: Symulator terenu (ffbEngine)
+        # Tab 2: Synchronizacja Muzyki YT & FS (Discord/Spotify Sync)
+        self.tab_yt = QWidget()
+        self.init_tab_yt()
+        self.tabs.addTab(self.tab_yt, "YT Music Sync (Wspólna Muzyka)")
+
+        # Tab 3: Symulator terenu (ffbEngine)
         self.tab_terrain = QWidget()
         self.init_tab_terrain()
         self.tabs.addTab(self.tab_terrain, "Silnik Terenu (ffbEngine)")
 
-        # Tab 3: Stałe FFB (Direct)
+        # Tab 4: Stałe FFB (Direct)
         self.tab_constant = QWidget()
         self.init_tab_constant()
         self.tabs.addTab(self.tab_constant, "Stałe FFB (Direct)")
 
-        # Tab 4: Profile Symulatora
+        # Tab 5: Profile Symulatora
         self.tab_profiles = QWidget()
         self.init_tab_profiles()
         self.tabs.addTab(self.tab_profiles, "Profile Symulatora")
 
-        # Tab 5: Diagnostyka
+        # Tab 6: Diagnostyka
         self.tab_diagnostics = QWidget()
         self.init_tab_diagnostics()
         self.tabs.addTab(self.tab_diagnostics, "Diagnostyka & Logi")
@@ -201,6 +210,102 @@ class FFBMainWindow(QMainWindow):
 
         self.autoffb_enabled = True
 
+    def init_tab_yt(self):
+        """Zakładka integracji YouTube Music z synchronizacją wieloosobową co do 1 sekundy przez Farming Simulator."""
+        layout = QVBoxLayout(self.tab_yt)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        # Górny panel statusu synchronizacji
+        sync_panel = QFrame()
+        sync_panel.setObjectName("Card")
+        sync_layout = QHBoxLayout(sync_panel)
+        sync_layout.setContentsMargins(16, 10, 16, 10)
+        sync_layout.setSpacing(14)
+
+        lbl_yt_icon = QLabel("♪ YT SYNC")
+        lbl_yt_icon.setObjectName("YTTitle")
+        sync_layout.addWidget(lbl_yt_icon)
+
+        self.lbl_sync_status = QLabel("Tryb: Oczekiwanie na graczy...")
+        self.lbl_sync_status.setStyleSheet("color: #38bdf8; font-weight: 700; font-size: 13px;")
+        sync_layout.addWidget(self.lbl_sync_status)
+
+        sync_layout.addStretch()
+
+        self.btn_broadcast_current = QPushButton("Podziel się moim utworem ze wszystkimi w FS")
+        self.btn_broadcast_current.setObjectName("PrimaryButton")
+        self.btn_broadcast_current.setCursor(Qt.PointingHandCursor)
+        self.btn_broadcast_current.clicked.connect(self.broadcast_current_track)
+        sync_layout.addWidget(self.btn_broadcast_current)
+
+        self.btn_sync_toggle = QPushButton("Auto-Sync z Serwerem FS: WŁĄCZONY")
+        self.btn_sync_toggle.setObjectName("NavBtn")
+        self.btn_sync_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_sync_toggle.clicked.connect(self.toggle_music_sync)
+        sync_layout.addWidget(self.btn_sync_toggle)
+
+        layout.addWidget(sync_panel)
+
+        # WebEngine Browser dla YouTube Music / Premium
+        profile_dir = os.path.expanduser("~/.local/share/MaroFFB_YT/profile")
+        os.makedirs(profile_dir, exist_ok=True)
+        self.yt_profile = QWebEngineProfile("MaroFFB_YT_Embedded", self)
+        self.yt_profile.setPersistentStoragePath(profile_dir)
+        self.yt_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+
+        self.yt_page = QWebEnginePage(self.yt_profile, self)
+        s = self.yt_page.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+
+        self.yt_browser = QWebEngineView()
+        self.yt_browser.setPage(self.yt_page)
+        self.yt_browser.load(QUrl("https://music.youtube.com/library/playlists"))
+        layout.addWidget(self.yt_browser, stretch=1)
+
+        # Śledzenie synchronizacji
+        self.auto_sync_enabled = True
+        self.last_synced_url = ""
+        self.last_synced_pos = -1.0
+
+    def toggle_music_sync(self):
+        self.auto_sync_enabled = not self.auto_sync_enabled
+        if self.auto_sync_enabled:
+            self.btn_sync_toggle.setText("Auto-Sync z Serwerem FS: WŁĄCZONY")
+            self.btn_sync_toggle.setStyleSheet("color: #10b981;")
+        else:
+            self.btn_sync_toggle.setText("Auto-Sync z Serwerem FS: WYŁĄCZONY")
+            self.btn_sync_toggle.setStyleSheet("color: #ef4444;")
+
+    def broadcast_current_track(self):
+        """Pobiera aktualny tytuł i czas z YouTube w przeglądarce i wysyła do FS."""
+        current_url = self.yt_browser.url().toString()
+        title = self.yt_browser.title().replace(" - YouTube Music", "").replace(" - YouTube", "").strip()
+
+        # Zapytaj odtwarzacz HTML5 o aktualną pozycję odtwarzania w sekundach
+        js_code = """
+        (function() {
+            var v = document.querySelector('video');
+            if (v) {
+                return { pos: v.currentTime, playing: !v.paused };
+            }
+            return { pos: 0, playing: false };
+        })();
+        """
+        def on_video_state(res):
+            pos = 0.0
+            playing = True
+            if isinstance(res, dict):
+                pos = float(res.get("pos", 0.0))
+                playing = bool(res.get("playing", True))
+
+            self.fs_bridge.broadcast_music(title, current_url, pos, playing)
+            self.lbl_sync_status.setText(f"Rozgłoszono: '{title}' [{pos:.0f}s] do wszystkich graczy!")
+
+        self.yt_page.runJavaScript(js_code, on_video_state)
+
     def toggle_autoffb(self):
         self.autoffb_enabled = not self.autoffb_enabled
         if self.autoffb_enabled:
@@ -265,6 +370,43 @@ class FFBMainWindow(QMainWindow):
             if self.autoffb_enabled and not self.sim_timer.isActive():
                 calculated_force = self.physics_engine.compute(data)
                 self.device_manager.send_constant_force(calculated_force)
+
+            # Obsługa synchronizacji muzyki multiplayer co do 1 sekundy
+            if getattr(self, "auto_sync_enabled", False):
+                music_url = data.get("musicUrl", "")
+                music_pos = float(data.get("musicPos", 0.0))
+                music_track = data.get("musicTrack", "")
+                music_sender = data.get("musicSender", "")
+                music_playing = bool(data.get("musicPlaying", False))
+
+                if music_url and music_url.startswith("http"):
+                    # Jeśli inny gracz zmienił utwór
+                    if music_url != self.last_synced_url:
+                        self.last_synced_url = music_url
+                        self.last_synced_pos = music_pos
+                        self.yt_browser.load(QUrl(music_url))
+                        self.lbl_sync_status.setText(f"♪ Gracz '{music_sender}' włączył: {music_track}")
+                    else:
+                        # Synchronizacja czasu utworu (co do 1 sekundy)
+                        if abs(music_pos - self.last_synced_pos) >= 1.0:
+                            self.last_synced_pos = music_pos
+                            js_sync = f"""
+                            (function() {{
+                                var v = document.querySelector('video');
+                                if (v) {{
+                                    if (Math.abs(v.currentTime - {music_pos}) > 1.2) {{
+                                        v.currentTime = {music_pos};
+                                    }}
+                                    if ({'true' if music_playing else 'false'}) {{
+                                        if (v.paused) v.play();
+                                    }} else {{
+                                        if (!v.paused) v.pause();
+                                    }}
+                                }}
+                            }})();
+                            """
+                            self.yt_page.runJavaScript(js_sync)
+                            self.lbl_sync_status.setText(f"♪ Wspólne Radio ({music_sender}): {music_track} [{music_pos:.0f}s]")
         else:
             self.lbl_conn_indicator.setText("● ROZŁĄCZONO")
             self.lbl_conn_indicator.setObjectName("UdpStatusOffline")

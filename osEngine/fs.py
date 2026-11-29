@@ -39,6 +39,30 @@ class FSBridge:
         self.last_receipt_time = 0.0
         self.active_game = None
 
+        self.music_cmd_paths = [
+            "/dev/shm/maroffb_music_cmd.json",
+            "/home/neon/dyski/nvme/SteamLibrary/steamapps/compatdata/1248130/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2022/modSettings/maroffb_music_cmd.json",
+            "/home/neon/.local/share/Steam/steamapps/compatdata/2300320/pfx/drive_c/users/steamuser/Documents/My Games/FarmingSimulator2025/modSettings/maroffb_music_cmd.json",
+        ]
+
+    def broadcast_music(self, track_name: str, yt_url: str, pos_sec: float, is_playing: bool):
+        """Wysyła komendę synchronizacji utworu do gry FS (która zbroadcastuje to do wszystkich graczy)."""
+        payload = {
+            "track": track_name,
+            "url": yt_url,
+            "pos": pos_sec,
+            "playing": is_playing,
+            "timestamp": time.time()
+        }
+        json_str = json.dumps(payload)
+        for p in self.music_cmd_paths:
+            try:
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(json_str)
+            except Exception:
+                pass
+
     def _init_udp(self):
         try:
             self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
