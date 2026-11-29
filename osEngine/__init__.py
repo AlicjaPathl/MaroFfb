@@ -1,12 +1,15 @@
 import platform
-from .linux import LinuxDeviceManager
-from .windows import WindowsDeviceManager
 from .fs import FSBridge
+
 
 def get_device_manager():
     """Wybiera odpowiedni menedżer urządzeń w zależności od systemu operacyjnego."""
     if platform.system() == "Windows":
+        from .windows import WindowsDeviceManager
         return WindowsDeviceManager()
-    return LinuxDeviceManager()
+    else:
+        from .linux import LinuxDeviceManager
+        return LinuxDeviceManager()
 
-__all__ = ["LinuxDeviceManager", "WindowsDeviceManager", "FSBridge", "get_device_manager"]
+
+__all__ = ["FSBridge", "get_device_manager"]

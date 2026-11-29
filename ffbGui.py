@@ -317,6 +317,40 @@ class FFBMainWindow(QMainWindow):
         torque_row.addWidget(self.fs_torque_bar, stretch=1)
         c_layout.addLayout(torque_row)
 
+        # Panel rozkładu składowych FFB
+        breakdown_card = QFrame()
+        breakdown_card.setObjectName("TelemetryCard")
+        bd_layout = QHBoxLayout(breakdown_card)
+        bd_layout.setContentsMargins(14, 8, 14, 8)
+        bd_layout.setSpacing(18)
+
+        bd_title = QLabel("Składowe FFB:")
+        bd_title.setObjectName("MutedLabel")
+        bd_layout.addWidget(bd_title)
+
+        self.lbl_ffb_terrain = QLabel("Nawierzchnia:   0")
+        self.lbl_ffb_terrain.setObjectName("ValueBadge")
+        bd_layout.addWidget(self.lbl_ffb_terrain)
+
+        self.lbl_ffb_engine = QLabel("Silnik RPM:   0")
+        self.lbl_ffb_engine.setObjectName("ValueBadge")
+        bd_layout.addWidget(self.lbl_ffb_engine)
+
+        self.lbl_ffb_centering = QLabel("Centrowanie:  0")
+        self.lbl_ffb_centering.setObjectName("ValueBadge")
+        bd_layout.addWidget(self.lbl_ffb_centering)
+
+        self.lbl_ffb_damper = QLabel("Tłumik:       0")
+        self.lbl_ffb_damper.setObjectName("ValueBadge")
+        bd_layout.addWidget(self.lbl_ffb_damper)
+
+        self.lbl_ffb_shift = QLabel("Zmiana biegu: 0")
+        self.lbl_ffb_shift.setObjectName("ValueBadge")
+        bd_layout.addWidget(self.lbl_ffb_shift)
+
+        bd_layout.addStretch()
+        c_layout.addWidget(breakdown_card)
+
         opt_box = QFrame()
         opt_box.setObjectName("TelemetryCard")
         opt_layout = QHBoxLayout(opt_box)
@@ -812,11 +846,19 @@ class FFBMainWindow(QMainWindow):
 
             # Przeliczenie FFB przez silnik ffbEngine i wysłanie przez osEngine
             if self.autoffb_enabled and not self.sim_timer.isActive():
-                calculated_force = self.physics_engine.compute(data)
-                self.device_manager.send_constant_force(calculated_force)
+                calculated_force = self.physics_engine.apply_to_device(self.device_manager, data)
                 pct = int((abs(calculated_force) / 32767.0) * 100)
                 self.fs_torque_bar.setValue(pct)
                 self.fs_torque_bar.setFormat(f"{pct}% ({calculated_force:+d})")
+
+                # Aktualizacja rozkładu składowych FFB
+                bd = self.physics_engine.get_last_breakdown()
+                if hasattr(self, 'lbl_ffb_terrain'):
+                    self.lbl_ffb_terrain.setText(f"Nawierzchnia: {bd['terrain']:+d}")
+                    self.lbl_ffb_engine.setText(f"Silnik RPM:   {bd['engine']:+d}")
+                    self.lbl_ffb_centering.setText(f"Centrowanie:  {bd['centering']:+d}")
+                    self.lbl_ffb_damper.setText(f"Tłumik:       {bd['damper']:+d}")
+                    self.lbl_ffb_shift.setText(f"Zmiana biegu: {bd['shift']:+d}")
 
             # Synchronizacja muzyki w trybie ODBIORNIKA (gdy nie jesteśmy hostem)
             if not self.is_channel_host:
@@ -1064,8 +1106,7 @@ class FFBMainWindow(QMainWindow):
             "mass": 4.5,
             "steer": 0.0,
         }
-        force = self.physics_engine.compute(dummy_telemetry, dt=0.02)
-        self.device_manager.send_constant_force(force)
+        force = self.physics_engine.apply_to_device(self.device_manager, dummy_telemetry, dt=0.02)
 
         self.val_hud_resistance.setText(f"{abs(force) / 400.0:.1f} N")
         self.val_hud_evdev.setText(f"{force:+d}")
@@ -1244,6 +1285,19 @@ class FFBMainWindow(QMainWindow):
         grid.addWidget(self.slider_centering, 3, 1)
         grid.addWidget(self.lbl_centering_badge, 3, 2)
 
+        # Tłumienie kierownicy (Damper)
+        grid.addWidget(QLabel("Tłumienie kierownicy (Damper):"), 4, 0)
+        self.slider_damper = QSlider(Qt.Horizontal)
+        self.slider_damper.setRange(0, 200)
+        self.slider_damper.setValue(100)
+        self.lbl_damper_badge = QLabel("100 %")
+        self.lbl_damper_badge.setObjectName("ValueBadge")
+        self.lbl_damper_badge.setFixedWidth(78)
+        self.lbl_damper_badge.setAlignment(Qt.AlignCenter)
+        self.slider_damper.valueChanged.connect(self._on_damper_gain_changed)
+        grid.addWidget(self.slider_damper, 4, 1)
+        grid.addWidget(self.lbl_damper_badge, 4, 2)
+
         c_layout.addLayout(grid)
 
         action_row = QHBoxLayout()
@@ -1281,11 +1335,16 @@ class FFBMainWindow(QMainWindow):
         self.lbl_centering_badge.setText(f"{value} %")
         self.device_manager.set_autocenter(min(100, int(value * 0.5)))
 
-    def _apply_profile_preset(self, name: str, gain: int, vibe: int, centering: int):
+    def _on_damper_gain_changed(self, value: int):
+        self.physics_engine.damper_gain = value / 100.0
+        self.lbl_damper_badge.setText(f"{value} %")
+
+    def _apply_profile_preset(self, name: str, gain: int, vibe: int, centering: int, damper: int = 100):
         self.slider_gain.setValue(gain)
         self.slider_vibe.setValue(vibe)
         self.slider_centering.setValue(centering)
-        self.append_log(f"Zastosowano profil '{name}' (Gain: {gain}%, RPM: {vibe}%, Centr: {centering}%).")
+        self.slider_damper.setValue(damper)
+        self.append_log(f"Zastosowano profil '{name}' (Gain: {gain}%, RPM: {vibe}%, Centr: {centering}%, Damper: {damper}%).")
 
     def _get_profile_path(self) -> str:
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), "maroffb_profiles.json")
@@ -1296,6 +1355,7 @@ class FFBMainWindow(QMainWindow):
             "gain": self.slider_gain.value(),
             "vibe": self.slider_vibe.value(),
             "centering": self.slider_centering.value(),
+            "damper": self.slider_damper.value(),
             "channel": self.current_channel,
         }
         try:
@@ -1323,6 +1383,8 @@ class FFBMainWindow(QMainWindow):
                 self.slider_vibe.setValue(int(data["vibe"]))
             if "centering" in data:
                 self.slider_centering.setValue(int(data["centering"]))
+            if "damper" in data:
+                self.slider_damper.setValue(int(data["damper"]))
             if "channel" in data and hasattr(self, "input_channel"):
                 self.current_channel = str(data["channel"])
                 self.input_channel.setText(self.current_channel)

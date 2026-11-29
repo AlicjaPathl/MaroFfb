@@ -1,13 +1,19 @@
 import math
-from typing import Dict
+from typing import Dict, Any, Optional
 from .terrain import BaseTerrain, GrassTerrain, FieldTerrain, AsphaltTerrain, GravelTerrain
 
 
 class FFBPhysicsEngine:
     """
-    Główny silnik obliczeniowy FFB.
-    Łączy fizykę podłoża (trawa, pole, szuter, asfalt) z obrotami silnika (RPM),
-    masą zestawu, kątem skrętu, prędkością oraz stanem zawieszenia/poślizgu.
+    Jeden wspólny silnik fizyki Force Feedback dla każdej gry (FS22, FS25, Symulator)
+    oraz każdego systemu operacyjnego (Windows DirectInput8, Linux evdev).
+
+    Oblicza składowe sił:
+      - terrain   : opory i nierówności nawierzchni + poślizg kół (slip)
+      - engine    : wieloharmoniczne drgania silnika (RPM + obciążenie biegiem)
+      - centering : progresywne samocentrowanie zależne od prędkości, masy i skrętu
+      - damper    : tłumienie lepkościowe ruchu kierownicy + opór statyczny na postoju
+      - shift     : impuls zmiany biegu (gear shift kick)
     """
 
     def __init__(self):
@@ -24,41 +30,152 @@ class FFBPhysicsEngine:
         self.overall_gain = 1.0
         self.engine_vibration_gain = 1.0
         self.centering_gain = 1.0
+        self.damper_gain = 1.0
+
+        # Stan wewnętrzny między klatkami (dla tłumienia, przyspieszenia i zmiany biegów)
+        self._prev_speed = 0.0
+        self._prev_steer = 0.0
+        self._prev_gear = 0
+        self._shift_kick_timer = 0.0
+        self._shift_kick_sign = 1.0
+        self._smoothed_force = 0.0
+        self._last_breakdown: Dict[str, int] = {
+            "terrain": 0,
+            "engine": 0,
+            "centering": 0,
+            "damper": 0,
+            "shift": 0,
+            "total": 0,
+        }
 
     def set_terrain(self, terrain_key: str):
         if terrain_key in self.terrains:
             self.active_terrain = self.terrains[terrain_key]
 
-    def compute(self, telemetry: dict, dt: float = 0.02) -> int:
-        """
-        Główna metoda przeliczająca telemetrię z FS na całkowitą siłę FFB (-32767 do 32767).
-        """
+    def reset_state(self):
+        self._prev_speed = 0.0
+        self._prev_steer = 0.0
+        self._prev_gear = 0
+        self._shift_kick_timer = 0.0
+        self._smoothed_force = 0.0
+
+    @staticmethod
+    def normalize_telemetry(telemetry: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalizuje dane wejściowe z dowolnej gry (FS22 / FS25 / Generic)."""
+        game = str(telemetry.get("game", "GENERIC")).upper()
         speed = max(0.0, float(telemetry.get("speed", 0.0)))
         rpm = max(0.0, float(telemetry.get("rpm", 0.0)))
         slip = max(0.0, min(1.0, float(telemetry.get("slip", 0.0))))
-        mass = max(0.5, min(35.0, float(telemetry.get("mass", 3.0))))
-        steer = max(-1.0, min(1.0, float(telemetry.get("steer", 0.0))))
+        mass = max(0.5, min(45.0, float(telemetry.get("mass", 3.0))))
+        raw_steer = float(telemetry.get("steer", 0.0))
+        # W FS22/FS25 rotatedTime bywa nieco poza [-1, 1]; miękki clamp przez tanh
+        steer = max(-1.0, min(1.0, math.tanh(raw_steer * 1.15) if abs(raw_steer) > 1.0 else raw_steer))
+        gear = int(telemetry.get("gear", 0) or 0)
+        return {
+            "game": game,
+            "speed": speed,
+            "rpm": rpm,
+            "slip": slip,
+            "mass": mass,
+            "steer": steer,
+            "gear": gear,
+        }
 
-        # 1. Krok czasu zależny od prędkości (lub jałowy przy postoju)
-        speed_factor = max(0.15, min(4.0, speed / 30.0))
+    def get_last_breakdown(self) -> Dict[str, int]:
+        return dict(self._last_breakdown)
+
+    def compute(self, telemetry: dict, dt: float = 0.02) -> int:
+        """
+        Główna metoda przeliczająca telemetrię z dowolnej gry na siłę FFB (-32767 .. 32767).
+        """
+        dt = max(0.004, min(0.1, float(dt)))
+        norm = self.normalize_telemetry(telemetry)
+        speed = norm["speed"]
+        rpm = norm["rpm"]
+        slip = norm["slip"]
+        mass = norm["mass"]
+        steer = norm["steer"]
+        gear = norm["gear"]
+
+        # 1. Krok czasu zależny od prędkości
+        speed_factor = max(0.15, min(4.0, speed / 28.0))
         self.sim_step += dt * 10.0 * speed_factor
 
-        # 2. Siła z nawierzchni (aktywna podczas jazdy)
+        # Pochodne ruchu (przyspieszenie wzdłużne i prędkość kątowa skrętu)
+        accel = (speed - self._prev_speed) / dt
+        steer_vel = (steer - self._prev_steer) / dt
+        self._prev_speed = speed
+        self._prev_steer = steer
+
+        # Wykrycie zmiany biegu (impuls mechaniczny napędu)
+        if gear != self._prev_gear and gear > 0 and self._prev_gear > 0 and speed > 1.5:
+            self._shift_kick_timer = 0.14
+            self._shift_kick_sign = 1.0 if gear > self._prev_gear else -1.0
+        self._prev_gear = gear
+
+        # 2. Nawierzchnia i poślizg kół (aktywne podczas jazdy)
         terrain_force = 0.0
         if speed > 0.2:
             terrain_force = float(self.active_terrain.calculate_force(self.sim_step, speed, slip, mass))
+            if slip > 0.18:
+                # Utrata przyczepności na luźnym gruncie / błocie
+                slip_jolt = math.sin(self.sim_step * 4.7) * ((slip - 0.18) * 6500.0)
+                terrain_force += slip_jolt
 
-        # 3. Drgania silnika (RPM) — delikatny rezonans na postoju i podczas pracy
+        # 3. Drgania silnika diesla (RPM + obciążenie na niskim biegu)
         engine_vibe = 0.0
-        if rpm > 450:
-            idle_scale = 0.45 if speed <= 0.2 else 1.0
-            engine_vibe = math.sin(self.sim_step * (rpm / 250.0)) * 750.0 * idle_scale * self.engine_vibration_gain
+        if rpm > 420:
+            idle_scale = 0.42 if speed <= 0.2 else 1.0
+            gear_load = 1.25 if (0 < gear <= 4 and speed > 0.5) else 1.0
+            freq = rpm / 240.0
+            fundamental = math.sin(self.sim_step * freq)
+            harmonic = 0.35 * math.sin(self.sim_step * freq * 2.0)
+            engine_vibe = (fundamental + harmonic) * 720.0 * idle_scale * gear_load * self.engine_vibration_gain
 
-        # 4. Samocentrowanie oparte na kącie skrętu, prędkości i masie (brak stałego ściągania w jedną stronę)
-        speed_norm = min(1.5, speed / 50.0)
-        mass_norm = min(3.0, mass / 3.0)
-        centering = -steer * speed_norm * 5500.0 * self.centering_gain * mass_norm
+        # 4. Samocentrowanie i dociążenie osi (zależne od prędkości, masy i hamowania)
+        speed_norm = min(1.6, speed / 45.0)
+        mass_norm = min(2.8, math.sqrt(mass / 3.0))
+        brake_load = max(0.75, min(1.45, 1.0 - (accel / 40.0)))
+        # Lekka utrata centrowania przy dużym poślizgu przedniej osi
+        grip_factor = max(0.35, 1.0 - slip * 0.65)
+        centering = -steer * speed_norm * 5800.0 * self.centering_gain * mass_norm * brake_load * grip_factor
 
-        # Suma sił
-        total_force = int((terrain_force + engine_vibe + centering) * self.overall_gain)
-        return max(-32767, min(32767, total_force))
+        # 5. Tłumienie lepkościowe (damper) i opór statyczny opon na postoju
+        static_scrub = 0.0
+        if speed < 2.0 and abs(steer_vel) > 0.02:
+            static_scrub = -math.copysign(min(3200.0, abs(steer_vel) * 1400.0 * mass_norm), steer_vel)
+        viscous_damper = -max(-4500.0, min(4500.0, steer_vel * 950.0 * mass_norm))
+        damper_force = (static_scrub + viscous_damper) * self.damper_gain
+
+        # 6. Impuls zmiany biegu
+        shift_force = 0.0
+        if self._shift_kick_timer > 0.0:
+            self._shift_kick_timer = max(0.0, self._shift_kick_timer - dt)
+            env = self._shift_kick_timer / 0.14
+            shift_force = self._shift_kick_sign * 2200.0 * env
+
+        # Suma i wygładzenie (filtr dolnoprzepustowy zapobiegający ostrym skokom)
+        raw_total = (terrain_force + engine_vibe + centering + damper_force + shift_force) * self.overall_gain
+        alpha = min(1.0, dt / 0.035)
+        self._smoothed_force += alpha * (raw_total - self._smoothed_force)
+
+        clamped = max(-32767, min(32767, int(self._smoothed_force)))
+        self._last_breakdown = {
+            "terrain": int(terrain_force * self.overall_gain),
+            "engine": int(engine_vibe * self.overall_gain),
+            "centering": int(centering * self.overall_gain),
+            "damper": int(damper_force * self.overall_gain),
+            "shift": int(shift_force * self.overall_gain),
+            "total": clamped,
+        }
+        return clamped
+
+    def apply_to_device(self, device_manager: Any, telemetry: dict, dt: float = 0.02) -> int:
+        """
+        Wspólna ścieżka wykonania: przelicza telemetrię i wysyła wynik do dowolnego
+        silnika sprzętowego (Windows DirectInput8 lub Linux evdev).
+        """
+        force = self.compute(telemetry, dt=dt)
+        if device_manager is not None:
+            device_manager.send_constant_force(force)
+        return force
