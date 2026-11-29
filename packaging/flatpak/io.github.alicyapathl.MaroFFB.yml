@@ -1,0 +1,31 @@
+app-id: io.github.alicyapathl.MaroFFB
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: maroffb-studio
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=all
+  - --filesystem=home
+modules:
+  - name: maroffb-studio
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 MaroFFB_Studio_Linux /app/bin/maroffb-studio
+      - install -Dm644 maroffb-studio.desktop /app/share/applications/io.github.alicyapathl.MaroFFB.desktop
+      - sed -i 's|^Exec=.*|Exec=maroffb-studio|; s|^Icon=.*|Icon=io.github.alicyapathl.MaroFFB|' /app/share/applications/io.github.alicyapathl.MaroFFB.desktop
+      - install -Dm644 maroffb-studio.svg /app/share/icons/hicolor/scalable/apps/io.github.alicyapathl.MaroFFB.svg
+      - install -Dm644 io.github.alicyapathl.MaroFFB.metainfo.xml /app/share/metainfo/io.github.alicyapathl.MaroFFB.metainfo.xml
+    sources:
+      - type: file
+        path: ../../dist/MaroFFB_Studio_Linux
+      - type: file
+        path: ../maroffb-studio.desktop
+      - type: file
+        path: ../maroffb-studio.svg
+      - type: file
+        path: io.github.alicyapathl.MaroFFB.metainfo.xml

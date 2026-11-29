@@ -1,18 +1,52 @@
-name: Release MaroFFB Studio v1.0
+name: MaroFFB Studio CI/CD & Release
 
 on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  test-and-mods:
-    name: Tests & FS22/FS25 Mod Archives
-    runs-on: ubuntu-latest
+  quality-checks:
+    name: Quality Checks & Unit Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3
+          python -m pip install --upgrade pip
+          pip install PySide6 PySide6-Addons evdev pip-audit
+
+      - name: Run syntax check, unit tests & GUI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python build.py check
+          python -m unittest discover -s tests -v
+          python ffbGui.py --version
+
+      - name: Dependency vulnerability scan (pip-audit)
+        continue-on-error: true
+        run: pip-audit
+
+  build-mods:
+    name: Build & Validate FS22/FS25 Mods
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -20,18 +54,9 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Python dependencies
+      - name: Build and validate FS22 & FS25 mod ZIPs
         run: |
-          python -m pip install --upgrade pip
-          pip install PySide6 PySide6-Addons evdev
-
-      - name: Run syntax check and unit tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python build.py check
-          python -m unittest discover -s tests -v
-          python build.py all
+          python build.py validate
 
       - name: Upload FS22 & FS25 mod ZIPs
         uses: actions/upload-artifact@v4
@@ -42,22 +67,33 @@ jobs:
             build/maroffb_fs25/FS25_maroFfb.zip
 
   build-windows:
-    name: Build Windows Binary & .exe Installer
-    needs: test-and-mods
+    name: Build Windows EXE & Setup Installer
+    needs: [quality-checks, build-mods]
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+
+      - name: Sync version from tag (if tag build)
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -match '^v(\d+\.\d+\.\d+)') {
+            $ver = $Matches[1]
+            (Get-Content connectEngine/version.py) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content connectEngine/version.py
+          }
 
       - name: Install dependencies & PyInstaller
         run: |
           python -m pip install --upgrade pip
           pip install PySide6 PySide6-Addons pyinstaller
 
-      - name: Build mod archives & Windows executable
+      - name: Build Windows portable EXE
         run: |
           python build.py all
           pyinstaller --noconfirm --onefile --windowed --name MaroFFB_Studio_Windows `
@@ -67,18 +103,42 @@ jobs:
             --hidden-import osEngine.windows `
             ffbGui.py
 
-      - name: Build Windows Inno Setup Installer (.exe)
+      - name: Test Windows EXE (--version)
+        shell: pwsh
+        run: |
+          $out = & .\dist\MaroFFB_Studio_Windows.exe --version | Out-String
+          Write-Host "EXE version output: $out"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build Inno Setup Installer
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart("v")
-          if (-not $ver -or $ver -eq "main") { $ver = "1.0.0" }
+          if (-not $ver -or $ver -eq "main" -or $ver -match '^\d+/merge$') { $ver = "2.0.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
           & $iscc "/DMyAppVersion=$ver" packaging\windows_installer.iss
 
-      - name: Upload Windows binary & installer
+      - name: Optional Code Signing (if WIN_CERT_PFX_BASE64 secret is set)
+        shell: pwsh
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CERT_PFX_BASE64)) {
+            Write-Host "Code signing skipped: WIN_CERT_PFX_BASE64 secret not configured."
+            exit 0
+          }
+          $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -First 1
+          & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\MaroFFB_Studio_Windows.exe dist\MaroFFB_Studio_Setup.exe
+          & $signtool.FullName verify /pa dist\MaroFFB_Studio_Windows.exe dist\MaroFFB_Studio_Setup.exe
+          Remove-Item $pfxPath -Force
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-binaries
@@ -87,24 +147,33 @@ jobs:
             dist/MaroFFB_Studio_Setup.exe
 
   build-linux:
-    name: Build Linux Binary, .deb, .rpm (Fedora) & .pkg.tar.zst (Pacman)
-    needs: test-and-mods
-    runs-on: ubuntu-latest
+    name: Build Linux Standalone Binary
+    needs: [quality-checks, build-mods]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
 
-      - name: Install system, packaging & Python dependencies
+      - name: Sync version from tag (if tag build)
+        run: |
+          if [[ "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            VER="${BASH_REMATCH[1]}"
+            sed -i "s/APP_VERSION = \".*\"/APP_VERSION = \"${VER}\"/" connectEngine/version.py
+          fi
+
+      - name: Install system & Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 rpm zstd dpkg-dev
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3
           python -m pip install --upgrade pip
           pip install PySide6 PySide6-Addons evdev pyinstaller
 
-      - name: Build mod archives & Linux binary
+      - name: Build Linux standalone binary
         run: |
           python build.py all
           pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
@@ -113,52 +182,218 @@ jobs:
             --add-data "portFs:portFs" \
             --hidden-import osEngine.linux \
             ffbGui.py
+          ./dist/MaroFFB_Studio_Linux --version
 
-      - name: Build .deb, .rpm (Fedora) & .pkg.tar.zst (Arch/Pacman)
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="1.0.0"; fi
-          chmod +x packaging/build_linux_packages.sh
-          ./packaging/build_linux_packages.sh "$VER" dist/MaroFFB_Studio_Linux
-
-      - name: Upload Linux binary & packages
+      - name: Upload Linux binary
         uses: actions/upload-artifact@v4
         with:
-          name: linux-binaries
-          path: |
-            dist/MaroFFB_Studio_Linux
-            dist/packages/*.deb
-            dist/packages/*.rpm
-            dist/packages/*.pkg.tar.zst
+          name: linux-binary
+          path: dist/MaroFFB_Studio_Linux
 
-  release:
-    name: Publish GitHub Release
-    needs: [test-and-mods, build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+  build-appimage:
+    name: Build & Test AppImage
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: dist
+
+      - name: Build and test AppImage
+        run: |
+          chmod +x dist/MaroFFB_Studio_Linux packaging/appimage/build_appimage.sh
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
+          ./packaging/appimage/build_appimage.sh "$VER" dist/MaroFFB_Studio_Linux
+          ./dist/packages/MaroFFB_Studio-x86_64.AppImage --appimage-extract-and-run --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-package
+          path: dist/packages/MaroFFB_Studio-x86_64.AppImage
+
+  build-flatpak:
+    name: Build Flatpak Bundle
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: dist
+
+      - name: Install flatpak-builder & build bundle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+          chmod +x dist/MaroFFB_Studio_Linux
+          mkdir -p dist/packages
+          flatpak-builder --user --force-clean --repo=build/flatpak-repo build/flatpak-build packaging/flatpak/io.github.alicyapathl.MaroFFB.yml
+          flatpak build-bundle build/flatpak-repo dist/packages/MaroFFB_Studio-x86_64.flatpak io.github.alicyapathl.MaroFFB
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-package
+          path: dist/packages/MaroFFB_Studio-x86_64.flatpak
+
+  build-debian:
+    name: Build & Test DEB (Debian/Ubuntu)
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: dist
+
+      - name: Build, install, test & uninstall .deb
+        run: |
+          chmod +x dist/MaroFFB_Studio_Linux packaging/build_deb.sh
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
+          ./packaging/build_deb.sh "$VER" dist/MaroFFB_Studio_Linux
+          sudo apt-get update
+          sudo apt-get install -y ./dist/packages/*.deb
+          /usr/bin/maroffb-studio --version
+          sudo apt-get remove -y maroffb-studio
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-package
+          path: dist/packages/*.deb
+
+  build-fedora:
+    name: Build & Test RPM (Fedora)
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: dist
+
+      - name: Build, install, test & uninstall .rpm in Fedora container
+        run: |
+          chmod +x dist/MaroFFB_Studio_Linux packaging/build_rpm.sh
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
+          docker run --rm -v "$(pwd):/work" -w /work fedora:latest bash -c "
+            dnf install -y rpm-build findutils mesa-libEGL mesa-libGL libxkbcommon dbus-libs &&
+            ./packaging/build_rpm.sh '$VER' dist/MaroFFB_Studio_Linux &&
+            dnf install -y ./dist/packages/*.rpm &&
+            /usr/bin/maroffb-studio --version &&
+            dnf remove -y maroffb-studio
+          "
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-package
+          path: dist/packages/*.rpm
+
+  build-arch:
+    name: Build & Test Arch/CachyOS PKG (makepkg + namcap)
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: dist
+
+      - name: Build, validate (namcap) & test package in Arch Linux container
+        run: |
+          chmod +x dist/MaroFFB_Studio_Linux packaging/arch/build_arch.sh
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="2.0.0"; fi
+          docker run --rm -v "$(pwd):/work" -w /work archlinux:latest bash -c "
+            pacman -Syu --noconfirm base-devel namcap libglvnd libxkbcommon dbus &&
+            ./packaging/arch/build_arch.sh '$VER' dist/MaroFFB_Studio_Linux
+          "
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: dist/packages/*.pkg.tar.zst
+
+  checksum-generation:
+    name: Generate SHA256SUMS.txt & SBOM
+    needs: [build-mods, build-windows, build-linux, build-appimage, build-flatpak, build-debian, build-fedora, build-arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           path: release-assets
 
-      - name: Flatten release assets
+      - name: Collect assets, generate SHA256SUMS.txt & CycloneDX SBOM
         run: |
           mkdir -p final-assets
-          cp release-assets/fs-mods/FS22_maroFfb.zip final-assets/
-          cp release-assets/fs-mods/FS25_maroFfb.zip final-assets/
-          cp release-assets/windows-binaries/MaroFFB_Studio_Windows.exe final-assets/
-          cp release-assets/windows-binaries/MaroFFB_Studio_Setup.exe final-assets/
-          cp release-assets/linux-binaries/MaroFFB_Studio_Linux final-assets/
-          cp release-assets/linux-binaries/*.deb final-assets/
-          cp release-assets/linux-binaries/*.rpm final-assets/
-          cp release-assets/linux-binaries/*.pkg.tar.zst final-assets/
-          chmod +x final-assets/MaroFFB_Studio_Linux
-          ls -lh final-assets/
+          find release-assets -type f -exec cp {} final-assets/ \;
+          chmod +x final-assets/MaroFFB_Studio_Linux final-assets/MaroFFB_Studio-x86_64.AppImage
+          cd final-assets
+          rm -f SHA256SUMS.txt sbom.cdx.json
+          sha256sum * > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          python3 - <<'EOF'
+          import json, os, datetime
+          bom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "version": 1,
+              "metadata": {
+                  "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  "component": {"type": "application", "name": "MaroFFB Studio", "version": os.environ.get("GITHUB_REF_NAME", "2.0.0").lstrip("v")},
+              },
+              "components": [
+                  {"type": "library", "name": "PySide6", "version": ">=6.5.0"},
+                  {"type": "library", "name": "PySide6-Addons", "version": ">=6.5.0"},
+                  {"type": "library", "name": "evdev", "version": ">=1.6.0"},
+              ],
+          }
+          with open("sbom.cdx.json", "w", encoding="utf-8") as f:
+              json.dump(bom, f, indent=2)
+          EOF
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-release-assets
+          path: final-assets/*
+
+  release:
+    name: Publish GitHub Release
+    needs: checksum-generation
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-release-assets
+          path: final-assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
           files: |
             final-assets/*
+            RELEASE_NOTES.md

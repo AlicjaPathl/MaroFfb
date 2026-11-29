@@ -58,7 +58,7 @@ from radioEngine.ad_guard import AdGuard
 from connectEngine.discovery import GameDiscovery, GameEntry, GamePlatform
 from connectEngine.installer import ModInstaller, InstallStatus
 from connectEngine.protocol import MaroProtocol
-from connectEngine.version import APP_VERSION
+from connectEngine.version import APP_VERSION, get_version_string
 from connectEngine.updater import GitHubUpdater, UpdateInfo
 
 
@@ -136,7 +136,7 @@ class FFBMainWindow(QMainWindow):
         self.refresh_devices()
         self._scan_games()
         self.update_bottom_status_bar(False)
-        self.append_log("Aplikacja MaroFFB Studio v1.0.0 uruchomiona (FS22 & FS25).")
+        self.append_log("Aplikacja MaroFFB Studio v1.1.0 uruchomiona (FS22 & FS25).")
 
         self.telemetry_timer.start()
         self.host_broadcast_timer.start()
@@ -1613,7 +1613,18 @@ class FFBMainWindow(QMainWindow):
         self.append_log(f"Zastosowano profil '{name}' (Gain: {gain}%, RPM: {vibe}%, Centr: {centering}%, Damper: {damper}%).")
 
     def _get_profile_path(self) -> str:
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "maroffb_profiles.json")
+        # Zapisuj konfigurację w katalogu użytkownika (bezpieczne dla AppImage, /usr/bin, Program Files)
+        if platform.system() == "Windows":
+            base_cfg = os.environ.get("APPDATA") or os.path.expanduser("~")
+            cfg_dir = os.path.join(base_cfg, "MaroFFB_Studio")
+        else:
+            xdg_cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+            cfg_dir = os.path.join(xdg_cfg, "MaroFFB_Studio")
+        try:
+            os.makedirs(cfg_dir, exist_ok=True)
+            return os.path.join(cfg_dir, "maroffb_profiles.json")
+        except OSError:
+            return os.path.join(os.path.dirname(os.path.abspath(__file__)), "maroffb_profiles.json")
 
     def _save_user_profile(self):
         payload = {
@@ -1841,6 +1852,7 @@ class FFBMainWindow(QMainWindow):
                 path = self.updater.download_asset(
                     info.asset_url,
                     info.asset_name,
+                    expected_sha256=info.expected_sha256,
                     progress_cb=lambda pct, msg: self._sig_update_progress.emit(pct, msg),
                 )
                 should_quit, msg = self.updater.apply_update(path)
@@ -2121,6 +2133,9 @@ class FFBMainWindow(QMainWindow):
 
 
 def main():
+    if "--version" in sys.argv or "-V" in sys.argv:
+        print(get_version_string())
+        sys.exit(0)
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
         "--autoplay-policy=no-user-gesture-required --enable-features=AudioServiceOutOfProcess"
     )

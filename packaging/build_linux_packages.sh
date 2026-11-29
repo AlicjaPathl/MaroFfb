@@ -116,3 +116,4 @@ EOF
   tar --sort=name --owner=0 --group=0 --numeric-owner -cf - .PKGINFO usr | zstd -19 -o "../../$OUT_DIR/maroffb-studio-${VERSION}-1-x86_64.pkg.tar.zst"
 )
 echo "Built Pacman PKG: $OUT_DIR/maroffb-studio-${VERSION}-1-x86_64.pkg.tar.zst"
+

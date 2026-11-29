@@ -1,0 +1,18 @@
+# Maintainer: AlicjaPathl <https://github.com/AlicjaPathl/MaroFfb>
+pkgname=maroffb-studio
+pkgver=${PKGVER:-2.0.0}
+pkgrel=1
+pkgdesc="Force Feedback, H-Shifter & Radio Bridge for Farming Simulator 22 & 25"
+arch=('x86_64')
+url="https://github.com/AlicjaPathl/MaroFfb"
+license=('MIT')
+depends=('glibc' 'libglvnd' 'libxkbcommon' 'dbus')
+options=('!strip' '!debug')
+source=('MaroFFB_Studio_Linux' 'maroffb-studio.desktop' 'maroffb-studio.svg')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+    install -Dm755 "${srcdir}/MaroFFB_Studio_Linux" "${pkgdir}/usr/bin/maroffb-studio"
+    install -Dm644 "${srcdir}/maroffb-studio.desktop" "${pkgdir}/usr/share/applications/maroffb-studio.desktop"
+    install -Dm644 "${srcdir}/maroffb-studio.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/maroffb-studio.svg"
+}

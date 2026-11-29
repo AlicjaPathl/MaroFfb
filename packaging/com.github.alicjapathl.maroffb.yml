@@ -1,0 +1,30 @@
+app-id: com.github.alicjapathl.maroffb
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+command: maroffb-studio
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=all                       # dostęp do HID (kierownica/shifter)
+  - --filesystem=home:ro               # odczyt profili
+
+modules:
+  - name: maroffb-studio
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 MaroFFB_Studio_Linux /app/bin/maroffb-studio
+      - install -Dm644 maroffb-studio.desktop /app/share/applications/com.github.alicjapathl.maroffb.desktop
+      - install -Dm644 com.github.alicjapathl.maroffb.metainfo.xml /app/share/metainfo/com.github.alicjapathl.maroffb.metainfo.xml
+    sources:
+      - type: file
+        path: ../dist/MaroFFB_Studio_Linux
+      - type: file
+        path: maroffb-studio.desktop
+      - type: file
+        path: com.github.alicjapathl.maroffb.metainfo.xml
+

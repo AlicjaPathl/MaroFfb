@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.github.alicjapathl.maroffb</id>
+  <name>MaroFFB Studio</name>
+  <summary>Force Feedback, Shifter &amp; Radio Bridge for Farming Simulator 22 &amp; 25</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/AlicjaPathl/MaroFfb</url>
+  <description>
+    <p>
+      MaroFFB Studio provides unified Force Feedback physics, 18-gear H-shifter
+      support, and synchronized YT Music radio for Farming Simulator 22 and
+      Farming Simulator 25.
+    </p>
+  </description>
+  <releases>
+    <release version="1.1.0" date="2026-11-29"/>
+  </releases>
+</component>
+

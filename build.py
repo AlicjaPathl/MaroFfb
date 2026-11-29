@@ -59,6 +59,69 @@ def build_mod(target: str) -> Path:
     return output_zip
 
 
+def validate_mod(target: str) -> bool:
+    """Validate built FS22/FS25 mod archive structure, manifests, Lua & XML files."""
+    if target not in PORTS:
+        raise ValueError(f"Unknown target: {target}")
+
+    output_zip: Path = PORTS[target]["output"]
+    if not output_zip.is_file():
+        print(f"[VALIDATE ERROR] Missing archive: {output_zip}")
+        return False
+
+    required_files = {
+        "modDesc.xml",
+        "icon_maroffb.dds",
+        "scripts/maroFfb.lua",
+        "scripts/maroFfbPort.lua",
+        "scripts/maroFfbRegister.lua",
+        "scripts/maroFfbSettings.lua",
+        "scripts/MaroMusicSyncEvent.lua",
+        "scripts/MaroAdEvent.lua",
+        "l10n/l10n_pl.xml",
+        "l10n/l10n_en.xml",
+    }
+    forbidden_patterns = (".pyc", "__pycache__", ".git", ".ds_store", "port.mk")
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        bad_zip = zf.testzip()
+        if bad_zip is not None:
+            print(f"[VALIDATE ERROR] Corrupted entry in {output_zip.name}: {bad_zip}")
+            return False
+
+        names = zf.namelist()
+        if len(names) != len(set(names)):
+            print(f"[VALIDATE ERROR] Duplicate entries in {output_zip.name}")
+            return False
+
+        names_set = set(names)
+        missing = sorted(required_files - names_set)
+        if missing:
+            print(f"[VALIDATE ERROR] {output_zip.name} missing required files: {missing}")
+            return False
+
+        for name in names:
+            low = name.lower()
+            if any(pat in low for pat in forbidden_patterns):
+                print(f"[VALIDATE ERROR] Forbidden dev file in {output_zip.name}: {name}")
+                return False
+            if low.endswith(".xml"):
+                try:
+                    ET.fromstring(zf.read(name))
+                except ET.ParseError as exc:
+                    print(f"[VALIDATE ERROR] Invalid XML {name} in {output_zip.name}: {exc}")
+                    return False
+
+        mod_desc = ET.fromstring(zf.read("modDesc.xml"))
+        expected_desc = "63" if target == "fs22" else "92"
+        if mod_desc.attrib.get("descVersion") != expected_desc:
+            print(f"[VALIDATE ERROR] {output_zip.name} descVersion={mod_desc.attrib.get('descVersion')}, expected {expected_desc}")
+            return False
+
+    print(f"[VALIDATE OK] {output_zip.name} ({len(names)} files verified)")
+    return True
+
+
 def check_syntax() -> bool:
     """Validate Python and XML syntax across the entire project."""
     ignored = {"__pycache__", "build", ".venv", ".git"}
@@ -128,7 +191,7 @@ def main() -> int:
         "action",
         nargs="?",
         default="all",
-        choices=["all", "fs22", "fs25", "check", "clean", "install", "install-fs22", "install-fs25"],
+        choices=["all", "fs22", "fs25", "check", "validate", "clean", "install", "install-fs22", "install-fs25"],
         help="Build action to execute (default: all)",
     )
     args = parser.parse_args()
@@ -138,6 +201,10 @@ def main() -> int:
         return 0
     if args.action == "check":
         return 0 if check_syntax() else 1
+    if args.action == "validate":
+        build_mod("fs22")
+        build_mod("fs25")
+        return 0 if (validate_mod("fs22") and validate_mod("fs25")) else 1
     if args.action == "install":
         return install_mods(None)
     if args.action == "install-fs22":

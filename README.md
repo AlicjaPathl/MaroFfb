@@ -1,43 +1,103 @@
-# MaroFfb v1.0.0
+# MaroFFB Studio v2.0.0
 
-Zaawansowany mostek telemetrii, obsługa fizycznego shiftera, sprzętowego Force Feedback (`evdev` na Linuksie / `WinMM` na Windowsie) oraz zsynchronizowanego radia multiplayer dla gier **Farming Simulator 22** oraz **Farming Simulator 25**.
+Zaawansowany system **Force Feedback**, **H-Shiftera (18 biegów + D/N/R)** oraz **synchronizowanego radia multiplayer (YT Music)** dla **Farming Simulator 22** i **Farming Simulator 25** na **Windows** i **Linux**.
 
-## Funkcjonalności
+---
 
-- **Wspólny mod FS22 & FS25** – jeden rdzeń (`maroFfbCommon/`) i dedykowane adaptery portów (`portFs/fs22/`, `portFs/fs25/`).
-- **Splitter biegów (+0, +6, +12, +18)** – rozszerzenie zakresów biegów shiftera z zapętlaniem `0 -> 6 -> 12 -> 18 -> 0`.
-- **Obsługa automatów (D / N / R)** – pozycje shiftera automatycznie sterują kierunkiem jazdy (`1 = Drive`, `2 = Neutral`, `3 = Reverse`).
-- **Ustawienia moda pod klawiszem `ESC`** – sekcja **MaroFFB** w zakładce ustawień gry (FS22 i FS25), zapisywana automatycznie w `modSettings/maroFfb.xml`.
-- **Protokół MaroProtocol v2 (< 1 ms)** – eksport danych przez `/dev/shm`, `modSettings/` oraz port UDP `49800`.
-- **Radio kanałowe (YouTube + Multiplayer Sync)** – hostowanie kanałów (`1.00–3.00 MHz`) i synchronizacja w grze przez `MaroMusicSyncEvent`.
-- **Studio GUI (PySide6)** – telemetria na żywo, 10 scenariuszy terenu, bezpośrednie testy FFB, zapisywane profile symulatora, radio oraz wbudowany **Instalator Modów (FS22 & FS25)**.
+## Pobieranie i instalacja
 
-## Struktura projektu
+Gotowe paczki znajdują się w zakładce **[GitHub Releases](https://github.com/AlicjaPathl/MaroFfb/releases)**:
 
-- `maroFfbCommon/` – wspólny kod modu dla FS22 i FS25 (logika biegów, telemetria, radio, ustawienia pod `ESC`, tłumaczenia `l10n/`).
-- `portFs/fs22/` – adaptery i `modDesc.xml` (`descVersion="63"`) dla **Farming Simulator 22**.
-- `portFs/fs25/` – adaptery i `modDesc.xml` (`descVersion="92"`) dla **Farming Simulator 25**.
-- `ffbEngine/` – silnik fizyki FFB i modele nawierzchni (`asphalt`, `field`, `grass`, `gravel`).
-- `osEngine/` – mostek telemetrii (`fs.py`) i obsługa urządzeń (`linux.py`, `windows.py`).
-- `connectEngine/` – wykrywanie instalacji gier (`discovery.py`), instalator modów (`installer.py`) i `MaroProtocol v2` (`protocol.py`).
-- `radioEngine/` – sloty przeglądarek YT i broadcaster komend do gry.
-- `ffbCreatorFile/css/` – modularne arkusze stylów QSS.
-- `ffbGui.py` – główna aplikacja GUI (`MaroFFB & Steering Wheel Studio`).
-- `build.py` / `Makefile` – budowanie, walidacja składni i automatyczna instalacja modów.
+### Windows 10 / 11 (x64)
+- **Wersja przenośna (bez instalatora):** pobierz i uruchom `MaroFFB_Studio_Windows.exe`.
+- **Instalator Windows:** pobierz i uruchom `MaroFFB_Studio_Setup.exe` (tworzy skróty w Menu Start/Pulpicie i deinstalator).
+- *Nie wymaga instalowania Pythona.*
 
-## Budowanie, instalacja i uruchomienie
+### Linux
+- **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo apt update && sudo apt install ./maroffb-studio_2.0.0_amd64.deb
+  ```
+- **Fedora (`.rpm`):**
+  ```bash
+  sudo dnf install ./maroffb-studio-2.0.0-1.x86_64.rpm
+  ```
+- **Arch Linux / CachyOS (`.pkg.tar.zst`):**
+  ```bash
+  sudo pacman -U ./maroffb-studio-2.0.0-1-x86_64.pkg.tar.zst
+  ```
+- **AppImage (uniwersalny, bez instalacji):**
+  ```bash
+  chmod +x MaroFFB_Studio-x86_64.AppImage
+  ./MaroFFB_Studio-x86_64.AppImage
+  ```
+- **Flatpak:**
+  ```bash
+  flatpak install --user MaroFFB_Studio-x86_64.flatpak
+  flatpak run io.github.alicyapathl.MaroFFB
+  ```
+- **Samodzielna binarka Linux:**
+  ```bash
+  chmod +x MaroFFB_Studio_Linux
+  ./MaroFFB_Studio_Linux
+  ```
+
+### Mody FS22 i FS25
+1. Uruchom **MaroFFB Studio**, otwórz zakładkę **Instalator (FS22 & FS25)** i kliknij **Zainstaluj we wszystkich**, **lub**
+2. Ręcznie skopiuj `FS22_maroFfb.zip` / `FS25_maroFfb.zip` do katalogu `mods/` gry:
+   - **FS22:** `Documents/My Games/FarmingSimulator2022/mods/`
+   - **FS25:** `Documents/My Games/FarmingSimulator2025/mods/`
+
+---
+
+## Lokalizacja konfiguracji i logów
+- **Konfiguracja profili FFB:**
+  - Windows: `%APPDATA%\MaroFFB_Studio\maroffb_profiles.json`
+  - Linux: `~/.config/MaroFFB_Studio/maroffb_profiles.json`
+- **Ustawienia moda w grze:** `Documents/My Games/FarmingSimulator202X/modSettings/maroFfb.xml` (edytowalne też w grze pod **ESC → Ustawienia**).
+- **Logi na żywo:** zakładka **Diagnostyka & Logi** w aplikacji.
+
+## Rozwiązywanie typowych problemów
+- **Brak FFB na kierownicy w Linuxie:** upewnij się, że użytkownik należy do grupy `input` (`sudo usermod -aG input $USER` i przeloguj się).
+- **Gra nie łączy się z aplikacją:** sprawdź czy mod `FS22_maroFfb.zip` / `FS25_maroFfb.zip` jest aktywowany na liście modów przy uruchamianiu zapisu oraz czy port UDP `49800` nie jest blokowany lokalnie.
+- **Weryfikacja sum SHA256:**
+  ```bash
+  sha256sum -c SHA256SUMS.txt
+  ```
+
+## Odinstalowywanie
+- **Windows Setup:** Panel sterowania / Ustawienia → Aplikacje → *MaroFFB Studio* → Odinstaluj (dane użytkownika w `%APPDATA%` pozostają nienaruszone).
+- **Debian/Ubuntu:** `sudo apt remove maroffb-studio`
+- **Fedora:** `sudo dnf remove maroffb-studio`
+- **Arch/CachyOS:** `sudo pacman -R maroffb-studio`
+- **Flatpak:** `flatpak uninstall io.github.alicyapathl.MaroFFB`
+
+---
+
+## Instrukcja developerska i budowanie lokalne
 
 ```bash
-# Sprawdzenie składni i testów jednostkowych
+python -m venv .venv
+# Windows: .venv\Scripts\activate | Linux: source .venv/bin/activate
+pip install -r requirements.txt
+
+# Testy, sprawdzenie składni i walidacja modów
 python build.py check
-python -m unittest discover -s tests
+python build.py validate
+python -m unittest discover -s tests -v
 
-# Zbudowanie paczek FS22_maroFfb.zip oraz FS25_maroFfb.zip
-python build.py all
-
-# Automatyczne wykrycie FS22 i FS25 oraz instalacja modów do mods/
+# Budowa i instalacja modów do lokalnych gier
 python build.py install
 
-# Uruchomienie aplikacji Studio FFB
+# Uruchomienie GUI
 python ffbGui.py
 ```
+
+### Tworzenie wydania (Release)
+1. Zaktualizuj wersję w [`connectEngine/version.py`](connectEngine/version.py) oraz [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
+2. Wypchnij tag semantyczny `vX.Y.Z`:
+   ```bash
+   git tag v2.0.0
+   git push origin v2.0.0
+   ```
+3. Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) automatycznie zbuduje, przetestuje, wygeneruje `SHA256SUMS.txt` + `sbom.cdx.json` i opublikuje GitHub Release.

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 
-from build import build_mod, check_syntax
+from build import build_mod, check_syntax, validate_mod
 from connectEngine.discovery import GameEntry, GamePlatform
 from connectEngine.installer import InstallStatus, ModInstaller
 from connectEngine.protocol import MaroProtocol, MusicCmdPacket, PROTOCOL_VERSION, TelemetryPacket
@@ -37,26 +37,22 @@ class TestMaroFfbV1(unittest.TestCase):
             self.assertGreaterEqual(force, -32767)
             self.assertLessEqual(force, 32767)
 
+    def test_highway_straight_stability(self):
+        eng = FFBPhysicsEngine()
+        eng.set_terrain("asphalt")
+        forces = [
+            eng.compute({"speed": 85.0, "rpm": 1800, "slip": 0.0, "mass": 15.0, "steer": 0.0, "gear": 8}, dt=0.02)
+            for _ in range(30)
+        ]
+        self.assertLess(max(abs(f) for f in forces), 800)
+
     def test_build_fs22_and_fs25_archives(self):
         self.assertTrue(check_syntax())
         for target, expected_name in (("fs22", "FS22_maroFfb.zip"), ("fs25", "FS25_maroFfb.zip")):
             out = build_mod(target)
             self.assertTrue(out.is_file())
             self.assertEqual(out.name, expected_name)
-            with zipfile.ZipFile(out, "r") as zf:
-                names = set(zf.namelist())
-                for req in (
-                    "modDesc.xml",
-                    "icon_maroffb.dds",
-                    "scripts/maroFfb.lua",
-                    "scripts/maroFfbPort.lua",
-                    "scripts/maroFfbRegister.lua",
-                    "scripts/maroFfbSettings.lua",
-                    "scripts/MaroMusicSyncEvent.lua",
-                    "l10n/l10n_pl.xml",
-                    "l10n/l10n_en.xml",
-                ):
-                    self.assertIn(req, names)
+            self.assertTrue(validate_mod(target))
 
     def test_installer_install_and_uninstall(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,7 +69,7 @@ class TestMaroFfbV1(unittest.TestCase):
             res = installer.install(entry)
             self.assertIn(res.status, (InstallStatus.OK, InstallStatus.UPDATED))
             self.assertTrue(installer.is_installed(entry))
-            self.assertEqual(installer.get_installed_version(entry), "1.0.0.0")
+            self.assertEqual(installer.get_installed_version(entry), "1.1.0.0")
 
             rem = installer.uninstall(entry)
             self.assertEqual(rem.status, InstallStatus.REMOVED)
@@ -96,25 +92,50 @@ class TestMaroFfbV1(unittest.TestCase):
             self.assertEqual(data["speed"], 18.0)
 
     def test_updater_version_and_asset_selection(self):
-        from connectEngine.updater import parse_version, select_best_asset
+        from connectEngine.updater import compute_sha256, parse_sha256sums, parse_version, select_best_asset
 
-        self.assertGreater(parse_version("v1.0.1"), parse_version("1.0.0"))
-        self.assertGreater(parse_version("1.2.0"), parse_version("v1.0.9"))
-        self.assertEqual(parse_version("v1.0.0"), (1, 0, 0))
+        self.assertGreater(parse_version("v2.0.1"), parse_version("2.0.0"))
+        self.assertGreater(parse_version("2.1.0"), parse_version("v2.0.9"))
+        self.assertEqual(parse_version("v2.0.0"), (2, 0, 0))
 
         assets = [
             {"name": "MaroFFB_Studio_Windows.exe", "browser_download_url": "https://ex/win.exe", "size": 10},
             {"name": "MaroFFB_Studio_Setup.exe", "browser_download_url": "https://ex/setup.exe", "size": 20},
-            {"name": "maroffb-studio_1.0.1_amd64.deb", "browser_download_url": "https://ex/pkg.deb", "size": 30},
-            {"name": "maroffb-studio-1.0.1-1.x86_64.rpm", "browser_download_url": "https://ex/pkg.rpm", "size": 40},
-            {"name": "maroffb-studio-1.0.1-1-x86_64.pkg.tar.zst", "browser_download_url": "https://ex/pkg.zst", "size": 50},
+            {"name": "maroffb-studio_2.0.0_amd64.deb", "browser_download_url": "https://ex/pkg.deb", "size": 30},
+            {"name": "maroffb-studio-2.0.0-1.x86_64.rpm", "browser_download_url": "https://ex/pkg.rpm", "size": 40},
+            {"name": "maroffb-studio-2.0.0-1-x86_64.pkg.tar.zst", "browser_download_url": "https://ex/pkg.zst", "size": 50},
+            {"name": "MaroFFB_Studio-x86_64.AppImage", "browser_download_url": "https://ex/appimage", "size": 55},
             {"name": "MaroFFB_Studio_Linux", "browser_download_url": "https://ex/linux", "size": 60},
         ]
         self.assertEqual(select_best_asset(assets, "win_setup")[0], "MaroFFB_Studio_Setup.exe")
-        self.assertEqual(select_best_asset(assets, "deb")[0], "maroffb-studio_1.0.1_amd64.deb")
-        self.assertEqual(select_best_asset(assets, "rpm")[0], "maroffb-studio-1.0.1-1.x86_64.rpm")
-        self.assertEqual(select_best_asset(assets, "arch")[0], "maroffb-studio-1.0.1-1-x86_64.pkg.tar.zst")
+        self.assertEqual(select_best_asset(assets, "win_exe")[0], "MaroFFB_Studio_Windows.exe")
+        self.assertEqual(select_best_asset(assets, "appimage")[0], "MaroFFB_Studio-x86_64.AppImage")
+        self.assertEqual(select_best_asset(assets, "deb")[0], "maroffb-studio_2.0.0_amd64.deb")
+        self.assertEqual(select_best_asset(assets, "rpm")[0], "maroffb-studio-2.0.0-1.x86_64.rpm")
+        self.assertEqual(select_best_asset(assets, "arch")[0], "maroffb-studio-2.0.0-1-x86_64.pkg.tar.zst")
         self.assertEqual(select_best_asset(assets, "linux_bin")[0], "MaroFFB_Studio_Linux")
+
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(b"maroffb-test-payload")
+            tmp_path = tf.name
+        try:
+            digest = compute_sha256(tmp_path)
+            parsed = parse_sha256sums(f"{digest}  MaroFFB_Studio_Windows.exe\n")
+            self.assertEqual(parsed.get("MaroFFB_Studio_Windows.exe"), digest)
+        finally:
+            os.remove(tmp_path)
+
+    def test_gui_offscreen_lifecycle(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        import ffbGui
+
+        app = QApplication.instance() or QApplication([])
+        win = ffbGui.FFBMainWindow()
+        self.assertEqual(win.tabs.count(), 7)
+        self.assertTrue(hasattr(win, "slider_fs_centering"))
+        self.assertTrue(hasattr(win, "btn_check_update"))
+        win.close()
 
 
 if __name__ == "__main__":

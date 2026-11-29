@@ -1,17 +1,22 @@
 """
-connectEngine/updater.py — Automatyczny system aktualizacji z GitHub Releases.
+connectEngine/updater.py — Bezpieczny system aktualizacji z GitHub Releases.
 
 Obsługuje:
   - Sprawdzanie najnowszej wersji z https://github.com/AlicjaPathl/MaroFfb/releases/latest
-  - Dobór odpowiedniego instalatora / binarki dla platformy:
-      * Windows: MaroFFB_Studio_Setup.exe (lub MaroFFB_Studio_Windows.exe)
+  - Weryfikację sumy kontrolnej SHA256 na podstawie pliku SHA256SUMS.txt z Release
+  - Dobór odpowiedniego formatu dla platformy:
+      * Windows: MaroFFB_Studio_Setup.exe lub przenośny MaroFFB_Studio_Windows.exe
+      * AppImage: MaroFFB_Studio-x86_64.AppImage (gdy uruchomiono jako AppImage)
       * Debian/Ubuntu: .deb
       * Fedora/RHEL: .rpm
-      * Arch Linux (Pacman): .pkg.tar.zst
+      * Arch Linux / CachyOS (Pacman): .pkg.tar.zst
       * Inny Linux: MaroFFB_Studio_Linux
-  - Pobieranie z paskiem postępu i automatyczną instalację + restart
+  - Możliwość pominięcia wybranej wersji
+  - Dla pakietów systemowych (.deb/.rpm/.pkg.tar.zst) pobiera pakiet, weryfikuje SHA256
+    i przekazuje do systemowego menedżera pakietów (bez własnej podmiany plików systemowych)
 """
 
+import hashlib
 import json
 import os
 import platform
@@ -38,11 +43,13 @@ class UpdateInfo:
     asset_name: str = ""
     asset_url: str = ""
     asset_size: int = 0
+    sha256sums_url: str = ""
+    expected_sha256: str = ""
     error: str = ""
 
 
 def parse_version(ver: str) -> Tuple[int, ...]:
-    """Konwertuje string wersji (np. 'v1.0.2', '1.2.0-beta') na krotkę liczb do porównania."""
+    """Konwertuje string wersji (np. 'v2.0.0', '2.1.0-rc1') na krotkę liczb."""
     cleaned = (ver or "").strip().lstrip("vV")
     parts: List[int] = []
     for token in cleaned.split("."):
@@ -58,16 +65,45 @@ def parse_version(ver: str) -> Tuple[int, ...]:
     return tuple(parts)
 
 
+def compute_sha256(file_path: str) -> str:
+    """Oblicza sumę kontrolną SHA256 pliku."""
+    h = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def parse_sha256sums(content: str) -> Dict[str, str]:
+    """Parsuje zawartość pliku SHA256SUMS.txt do mapy {filename: sha256_hex}."""
+    result: Dict[str, str] = {}
+    for line in (content or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            digest = parts[0].strip().lower()
+            fname = os.path.basename(parts[1].strip().lstrip("*"))
+            if len(digest) == 64:
+                result[fname] = digest
+    return result
+
+
 def detect_package_preference(system_name: Optional[str] = None) -> str:
     """
     Zwraca preferowany typ pakietu aktualizacji dla bieżącego systemu:
-      'win_setup', 'deb', 'rpm', 'arch', 'linux_bin'
+      'win_setup', 'win_exe', 'appimage', 'deb', 'rpm', 'arch', 'linux_bin'
     """
     sys_name = system_name or platform.system()
     if sys_name == "Windows":
+        if getattr(sys, "frozen", False) and "maroffb_studio_windows" in sys.executable.lower():
+            return "win_exe"
         return "win_setup"
 
     if sys_name == "Linux":
+        if os.environ.get("APPIMAGE"):
+            return "appimage"
         if os.path.isfile("/etc/arch-release") or shutil.which("pacman"):
             return "arch"
         if os.path.isfile("/etc/fedora-release") or os.path.isfile("/etc/redhat-release") or shutil.which("dnf"):
@@ -94,10 +130,12 @@ def select_best_asset(
 
     patterns_by_pref = {
         "win_setup": ["setup.exe", "_setup.exe", "windows.exe", ".exe"],
-        "deb": [".deb", "linux"],
-        "rpm": [".rpm", "linux"],
-        "arch": [".pkg.tar.zst", ".pkg.tar.xz", "linux"],
-        "linux_bin": ["maroffb_studio_linux", "linux"],
+        "win_exe": ["windows.exe", "setup.exe", ".exe"],
+        "appimage": [".appimage", "maroffb_studio_linux", "linux"],
+        "deb": [".deb", ".appimage", "linux"],
+        "rpm": [".rpm", ".appimage", "linux"],
+        "arch": [".pkg.tar.zst", ".pkg.tar.xz", ".appimage", "linux"],
+        "linux_bin": ["maroffb_studio_linux", ".appimage", "linux"],
     }
     patterns = patterns_by_pref.get(pref, [".exe", "linux"])
 
@@ -106,24 +144,26 @@ def select_best_asset(
             name = str(asset.get("name", ""))
             url = str(asset.get("browser_download_url", ""))
             size = int(asset.get("size", 0) or 0)
-            if pat in name.lower() and url:
+            if pat in name.lower() and url and not name.lower().endswith(".sha256"):
                 return name, url, size
 
     return "", "", 0
 
 
 class GitHubUpdater:
-    """Sprawdza, pobiera i instaluje aktualizacje z GitHub Releases."""
+    """Sprawdza, weryfikuje (SHA256), pobiera i instaluje aktualizacje z GitHub Releases."""
 
     def __init__(
         self,
         current_version: str = APP_VERSION,
         api_url: str = GITHUB_API_LATEST,
+        skipped_version: str = "",
     ):
         self.current_version = current_version
         self.api_url = api_url
+        self.skipped_version = skipped_version
 
-    def check_for_update(self, timeout: float = 8.0) -> UpdateInfo:
+    def check_for_update(self, timeout: float = 8.0, ignore_skipped: bool = False) -> UpdateInfo:
         """Odpytuje GitHub API o najnowszy release i porównuje z bieżącą wersją."""
         req = urllib.request.Request(
             self.api_url,
@@ -159,7 +199,28 @@ class GitHubUpdater:
         assets = data.get("assets", []) or []
 
         asset_name, asset_url, asset_size = select_best_asset(assets)
+        sha_url = ""
+        for a in assets:
+            if str(a.get("name", "")).upper() == "SHA256SUMS.TXT":
+                sha_url = str(a.get("browser_download_url", ""))
+                break
+
+        expected_sha = ""
+        if sha_url and asset_name:
+            try:
+                sha_req = urllib.request.Request(
+                    sha_url,
+                    headers={"User-Agent": f"MaroFFB-Studio/{self.current_version}"},
+                )
+                with urllib.request.urlopen(sha_req, timeout=timeout) as sresp:
+                    sums_map = parse_sha256sums(sresp.read().decode("utf-8", errors="replace"))
+                    expected_sha = sums_map.get(asset_name, "")
+            except Exception:
+                expected_sha = ""
+
         is_newer = parse_version(latest_ver) > parse_version(self.current_version)
+        if not ignore_skipped and self.skipped_version and latest_ver == self.skipped_version:
+            is_newer = False
 
         return UpdateInfo(
             available=is_newer,
@@ -171,16 +232,22 @@ class GitHubUpdater:
             asset_name=asset_name,
             asset_url=asset_url,
             asset_size=asset_size,
+            sha256sums_url=sha_url,
+            expected_sha256=expected_sha,
         )
 
     def download_asset(
         self,
         asset_url: str,
         asset_name: str,
+        expected_sha256: str = "",
         progress_cb: Optional[Callable[[int, str], None]] = None,
         timeout: float = 30.0,
     ) -> str:
-        """Pobiera plik aktualizacji do katalogu tymczasowego i zwraca ścieżkę."""
+        """
+        Pobiera plik aktualizacji do katalogu tymczasowego i weryfikuje SHA256
+        (jeśli expected_sha256 jest podane).
+        """
         if not asset_url:
             raise ValueError("Brak adresu URL pliku aktualizacji.")
 
@@ -204,18 +271,30 @@ class GitHubUpdater:
                     f.write(chunk)
                     downloaded += len(chunk)
                     if progress_cb and total > 0:
-                        pct = min(100, int((downloaded / total) * 100))
+                        pct = min(99, int((downloaded / total) * 100))
                         mb_done = downloaded / (1024 * 1024)
                         mb_tot = total / (1024 * 1024)
                         progress_cb(pct, f"Pobieranie: {mb_done:.1f} / {mb_tot:.1f} MB ({pct}%)")
 
+        if expected_sha256:
+            actual_sha = compute_sha256(dest_path)
+            if actual_sha != expected_sha256.lower():
+                try:
+                    os.remove(dest_path)
+                except OSError:
+                    pass
+                raise ValueError(
+                    f"Błąd weryfikacji SHA256! Oczekiwano {expected_sha256[:16]}..., otrzymano {actual_sha[:16]}..."
+                )
+
         if progress_cb:
-            progress_cb(100, f"Pobrano: {asset_name}")
+            sha_note = " (SHA256 OK)" if expected_sha256 else ""
+            progress_cb(100, f"Pobrano: {asset_name}{sha_note}")
         return dest_path
 
     def apply_update(self, downloaded_path: str) -> Tuple[bool, str]:
         """
-        Uruchamia pobrany instalator lub podmienia binarkę i zamyka bieżący proces.
+        Uruchamia pobrany instalator lub aktualizuje AppImage/binarkę i zamyka bieżący proces.
         Zwraca (czy_zamknąć_aplikację, komunikat).
         """
         if not os.path.isfile(downloaded_path):
@@ -232,7 +311,6 @@ class GitHubUpdater:
                 return True, "Uruchomiono instalator aktualizacji Windows."
 
             if lower.endswith(".exe"):
-                # Zastąpienie samodzielnego .exe przez skrypt .bat po zamknięciu aplikacji
                 current_exe = sys.executable if getattr(sys, "frozen", False) else ""
                 if current_exe and os.path.isfile(current_exe):
                     bat_path = os.path.join(os.path.dirname(downloaded_path), "apply_update.bat")
@@ -253,12 +331,13 @@ class GitHubUpdater:
                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW,
                     )
                     return True, "Zastosowanie aktualizacji — aplikacja zostanie uruchomiona ponownie."
-                else:
-                    os.startfile(downloaded_path)  # type: ignore[attr-defined]
-                    return True, "Uruchomiono pobraną wersję aplikacji."
+                os.startfile(downloaded_path)  # type: ignore[attr-defined]
+                return True, "Uruchomiono pobraną wersję aplikacji."
 
         elif platform.system() == "Linux":
             os.chmod(downloaded_path, 0o755)
+
+            # Pakiety systemowe przekazujemy wyłącznie do systemowego menedżera pakietów
             installer_cmd = None
             if lower.endswith(".deb"):
                 installer_cmd = ["pkexec", "apt", "install", "-y", downloaded_path]
@@ -272,9 +351,18 @@ class GitHubUpdater:
 
             if installer_cmd is not None:
                 subprocess.Popen(installer_cmd, start_new_session=True)
-                return True, f"Uruchomiono instalator pakietu: {os.path.basename(downloaded_path)}"
+                return True, f"Przekazano pakiet do menedżera systemu: {os.path.basename(downloaded_path)}"
 
-            # Podmiana samodzielnej binarki Linux (jeśli zamrożona przez PyInstaller)
+            # Aktualizacja AppImage
+            appimage_path = os.environ.get("APPIMAGE", "")
+            if lower.endswith(".appimage") and appimage_path and os.path.isfile(appimage_path):
+                shutil.copy2(downloaded_path, appimage_path + ".new")
+                os.replace(appimage_path + ".new", appimage_path)
+                os.chmod(appimage_path, 0o755)
+                subprocess.Popen([appimage_path], start_new_session=True)
+                return True, "Zaktualizowano AppImage — ponowne uruchomienie..."
+
+            # Podmiana samodzielnej binarki Linux
             if getattr(sys, "frozen", False) and os.path.isfile(sys.executable):
                 target = sys.executable
                 shutil.copy2(downloaded_path, target + ".new")

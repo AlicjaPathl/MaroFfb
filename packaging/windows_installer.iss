@@ -43,3 +43,4 @@ Name: "{autodesktop}\MaroFFB Studio"; Filename: "{app}\MaroFFB_Studio.exe"; Task
 
 [Run]
 Filename: "{app}\MaroFFB_Studio.exe"; Description: "{cm:LaunchProgram,MaroFFB Studio}"; Flags: nowait postinstall skipifsilent
+
