@@ -38,3 +38,4 @@
 
 ## Znane problemy
 - Podpisywanie kodu Windows (`signtool`) jest opcjonalne i aktywuje się automatycznie po skonfigurowaniu sekretów certyfikatu w GitHub Actions.
+

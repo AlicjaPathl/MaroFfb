@@ -16,3 +16,4 @@ package() {
     install -Dm644 "${srcdir}/maroffb-studio.desktop" "${pkgdir}/usr/share/applications/maroffb-studio.desktop"
     install -Dm644 "${srcdir}/maroffb-studio.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/maroffb-studio.svg"
 }
+

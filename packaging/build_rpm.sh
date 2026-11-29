@@ -50,3 +50,4 @@ rpmbuild --define "_topdir $RPM_TOP" --define "_arch x86_64" -bb "$RPM_TOP/SPECS
 RPM_FILE="$OUT_DIR/maroffb-studio-${VERSION}-1.x86_64.rpm"
 find "$RPM_TOP/RPMS" -name "*.rpm" -exec cp {} "$RPM_FILE" \;
 echo "Built RPM: $RPM_FILE"
+

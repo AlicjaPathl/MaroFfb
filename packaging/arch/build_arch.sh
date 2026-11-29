@@ -35,3 +35,4 @@ pacman -R --noconfirm maroffb-studio
 
 cp "$PKG_FILE" "$OUT_DIR/"
 echo "Built and verified Arch package: $OUT_DIR/$(basename "$PKG_FILE")"
+

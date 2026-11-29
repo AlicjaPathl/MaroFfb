@@ -15,14 +15,25 @@ fi
 
 APPDIR="build/MaroFFB_Studio.AppDir"
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/applications"
+mkdir -p "$APPDIR/usr/bin" \
+         "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
+         "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+         "$APPDIR/usr/share/applications" \
+         "$APPDIR/usr/share/metainfo"
 
 cp "$BIN_PATH" "$APPDIR/usr/bin/maroffb-studio"
 chmod 755 "$APPDIR/usr/bin/maroffb-studio"
 
-cp packaging/maroffb-studio.svg "$APPDIR/maroffb-studio.svg"
 cp packaging/maroffb-studio.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/maroffb-studio.svg"
-ln -sf maroffb-studio.svg "$APPDIR/.DirIcon"
+
+if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 256 -h 256 packaging/maroffb-studio.svg -o "$APPDIR/maroffb-studio.png"
+    cp "$APPDIR/maroffb-studio.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/maroffb-studio.png"
+    ln -sf maroffb-studio.png "$APPDIR/.DirIcon"
+else
+    cp packaging/maroffb-studio.svg "$APPDIR/maroffb-studio.svg"
+    ln -sf maroffb-studio.svg "$APPDIR/.DirIcon"
+fi
 
 cat > "$APPDIR/maroffb-studio.desktop" <<EOF
 [Desktop Entry]
@@ -32,10 +43,15 @@ Comment=Force Feedback, Shifter & Radio Bridge for FS22 & FS25
 Exec=maroffb-studio
 Icon=maroffb-studio
 Terminal=false
-Categories=Game;Utility;
+Categories=Game;Simulation;
 X-AppImage-Version=${VERSION}
 EOF
 cp "$APPDIR/maroffb-studio.desktop" "$APPDIR/usr/share/applications/maroffb-studio.desktop"
+
+if [ -f packaging/flatpak/io.github.alicyapathl.MaroFFB.metainfo.xml ]; then
+    cp packaging/flatpak/io.github.alicyapathl.MaroFFB.metainfo.xml \
+       "$APPDIR/usr/share/metainfo/maroffb-studio.appdata.xml"
+fi
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash

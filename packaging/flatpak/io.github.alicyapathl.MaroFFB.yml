@@ -29,3 +29,4 @@ modules:
         path: ../maroffb-studio.svg
       - type: file
         path: io.github.alicyapathl.MaroFFB.metainfo.xml
+

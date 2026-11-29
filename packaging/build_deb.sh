@@ -40,3 +40,4 @@ EOF
 DEB_FILE="$OUT_DIR/maroffb-studio_${VERSION}_amd64.deb"
 dpkg-deb --build "$DEB_ROOT" "$DEB_FILE"
 echo "Built DEB: $DEB_FILE"
+
