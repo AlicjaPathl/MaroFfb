@@ -632,19 +632,30 @@ function MaroFFB:onDraw(dt)
         local totalGear = MaroFFB.currentPhysicalGear > 0 and (MaroFFB.splitterOffset + MaroFFB.currentPhysicalGear) or 0
         local fullDisplay = string.format("Splitter: %s | Fiz: %s (Bieg %d)", hudText, physText, totalGear)
 
-        setTextColor(0.22, 0.74, 0.97, 1.0)
-        setTextAlignment(RenderText.ALIGN_RIGHT)
-        renderText(0.97, 0.02, 0.022, fullDisplay)
+        local hudX = 0.982
+        local gearY = 0.260
+        local radioY = 0.286
 
         local trackDisplay = MaroFFB.channelTrack ~= "" and MaroFFB.channelTrack or "Brak audycji"
         local radioText = string.format("[RADIO %s MHz] %s", MaroFFB.currentChannel, trackDisplay)
         if MaroFFB.isHost then
             radioText = radioText .. " (NADAJESZ)"
         end
-        setTextColor(0.94, 0.27, 0.27, 1.0)
-        setTextAlignment(RenderText.ALIGN_RIGHT)
-        renderText(0.97, 0.045, 0.018, radioText)
 
+        -- Cień pod tekstem dla czytelności nad prędkościomierzem
+        setTextAlignment(RenderText.ALIGN_RIGHT)
+        setTextBold(true)
+        setTextColor(0.0, 0.0, 0.0, 0.75)
+        renderText(hudX + 0.0012, gearY - 0.0015, 0.021, fullDisplay)
+        renderText(hudX + 0.0012, radioY - 0.0015, 0.017, radioText)
+
+        setTextColor(0.22, 0.74, 0.97, 1.0)
+        renderText(hudX, gearY, 0.021, fullDisplay)
+
+        setTextColor(0.94, 0.27, 0.27, 1.0)
+        renderText(hudX, radioY, 0.017, radioText)
+
+        setTextBold(false)
         setTextAlignment(RenderText.ALIGN_LEFT)
         setTextColor(1, 1, 1, 1)
     end

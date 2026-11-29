@@ -192,3 +192,4 @@ class AdGuard:
                 callback({"pos_ms": 0, "playing": False, "title": "", "url": ""})
 
         self._page.runJavaScript(_JS_CHECK_AD, _wrap)
+

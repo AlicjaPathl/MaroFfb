@@ -177,10 +177,22 @@ function MaroFFBSettings.refreshGuiControls()
     end
 end
 
+local function isCheckedState(state)
+    if CheckedOptionElement ~= nil and CheckedOptionElement.STATE_CHECKED ~= nil and state == CheckedOptionElement.STATE_CHECKED then
+        return true
+    end
+    if BinaryOptionElement ~= nil and BinaryOptionElement.STATE_RIGHT ~= nil and state == BinaryOptionElement.STATE_RIGHT then
+        return true
+    end
+    return state == 2 or state == true
+end
+
 local function configureOptionElement(elem, titleText, tooltipText, textsTable, callbackFn)
     if elem == nil then
         return nil
     end
+
+    elem.id = nil
 
     -- Ustawienie etykiety oraz podpowiedzi (działa w FS22 i FS25)
     for _, child in ipairs(elem.elements or {}) do
@@ -210,7 +222,10 @@ local function configureOptionElement(elem, titleText, tooltipText, textsTable, 
 end
 
 function MaroFFBSettings.injectIntoFrame(frame)
-    if MaroFFBSettings.isInjected or frame == nil or MaroFFBPort == nil then
+    if frame == nil or MaroFFBPort == nil then
+        return
+    end
+    if frame.maroFfbInjected then
         MaroFFBSettings.refreshGuiControls()
         return
     end
@@ -223,8 +238,11 @@ function MaroFFBSettings.injectIntoFrame(frame)
     -- Nagłówek sekcji MaroFFB w zakładce ustawień pod ESC
     if headerTpl ~= nil and headerTpl.clone ~= nil then
         local hdr = headerTpl:clone(container)
-        if hdr.setText ~= nil then
-            hdr:setText(getTextSafe("maroffb_settings_header", "MaroFFB — Shifter, Telemetria & Radio"))
+        if hdr ~= nil then
+            hdr.id = nil
+            if hdr.setText ~= nil then
+                hdr:setText(getTextSafe("maroffb_settings_header", "MaroFFB — Shifter, Telemetria & Radio"))
+            end
         end
     end
 
@@ -237,7 +255,7 @@ function MaroFFBSettings.injectIntoFrame(frame)
             getTextSafe("maroffb_opt_shifter_tooltip", "Włącza fizyczny shifter i zakresy splittera."),
             nil,
             function(_, state)
-                MaroFFBSettings.data.shifterEnabled = (state == CheckedOptionElement.STATE_CHECKED or state == 2 or state == true)
+                MaroFFBSettings.data.shifterEnabled = isCheckedState(state)
                 MaroFFBSettings.save()
             end
         )
@@ -249,7 +267,7 @@ function MaroFFBSettings.injectIntoFrame(frame)
             getTextSafe("maroffb_opt_auto_dnr_tooltip", "Bieg 1 = D, Bieg 2 = N, Bieg 3 = R w automacie."),
             nil,
             function(_, state)
-                MaroFFBSettings.data.autoDnrEnabled = (state == CheckedOptionElement.STATE_CHECKED or state == 2 or state == true)
+                MaroFFBSettings.data.autoDnrEnabled = isCheckedState(state)
                 MaroFFBSettings.save()
             end
         )
@@ -279,7 +297,7 @@ function MaroFFBSettings.injectIntoFrame(frame)
             getTextSafe("maroffb_opt_telemetry_tooltip", "Eksport danych FFB do MaroFFB Studio."),
             nil,
             function(_, state)
-                MaroFFBSettings.data.telemetryEnabled = (state == CheckedOptionElement.STATE_CHECKED or state == 2 or state == true)
+                MaroFFBSettings.data.telemetryEnabled = isCheckedState(state)
                 MaroFFBSettings.save()
             end
         )
@@ -291,7 +309,7 @@ function MaroFFBSettings.injectIntoFrame(frame)
             getTextSafe("maroffb_opt_hud_tooltip", "Wyświetla stan splittera i radia na ekranie."),
             nil,
             function(_, state)
-                MaroFFBSettings.data.showHud = (state == CheckedOptionElement.STATE_CHECKED or state == 2 or state == true)
+                MaroFFBSettings.data.showHud = isCheckedState(state)
                 MaroFFBSettings.save()
             end
         )
@@ -336,7 +354,11 @@ function MaroFFBSettings.injectIntoFrame(frame)
     if container.invalidateLayout ~= nil then
         container:invalidateLayout()
     end
+    if frame.updateAlternatingButtons ~= nil then
+        frame:updateAlternatingButtons()
+    end
 
+    frame.maroFfbInjected = true
     MaroFFBSettings.isInjected = true
     MaroFFBSettings.refreshGuiControls()
 end

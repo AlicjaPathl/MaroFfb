@@ -82,7 +82,7 @@ function MaroFFBPort.findSettingsContainerAndTemplates(frame)
         return nil, nil, nil, nil
     end
 
-    local container = frame.boxLayout or frame.generalSettingsLayout
+    local container = frame.boxLayout or frame.generalSettingsLayout or frame.scrollingLayout
     if container == nil or container.elements == nil then
         return nil, nil, nil, nil
     end

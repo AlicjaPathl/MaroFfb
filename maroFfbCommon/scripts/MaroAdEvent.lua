@@ -88,3 +88,4 @@ function MaroAdEvent.sendResume(channel, resumePosMs)
         MaroFFB.onAdEvent(MaroAdEvent.TYPE_RESUME, channel, "", 0, resumePosMs)
     end
 end
+
