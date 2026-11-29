@@ -26,11 +26,6 @@ Gotowe paczki znajdują się w zakładce **[GitHub Releases](https://github.com/
   ```bash
   sudo pacman -U ./maroffb-studio-2.0.0-1-x86_64.pkg.tar.zst
   ```
-- **AppImage (uniwersalny, bez instalacji):**
-  ```bash
-  chmod +x MaroFFB_Studio-x86_64.AppImage
-  ./MaroFFB_Studio-x86_64.AppImage
-  ```
 - **Flatpak:**
   ```bash
   flatpak install --user MaroFFB_Studio-x86_64.flatpak

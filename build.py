@@ -205,7 +205,6 @@ def build_release_time() -> int:
                 for script_rel in (
                     "packaging/build_deb.sh",
                     "packaging/build_rpm.sh",
-                    "packaging/appimage/build_appimage.sh",
                 ):
                     script_p = ROOT_DIR / script_rel
                     if script_p.is_file():

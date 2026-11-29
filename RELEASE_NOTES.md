@@ -12,7 +12,7 @@
 - **Bezpieczny Auto-Updater GitHub** — weryfikacja sum `SHA256SUMS.txt`, obsługa Windows Setup/EXE, AppImage oraz przekazywanie pakietów DEB/RPM/Arch do systemowego menedżera pakietów.
 - **Pełna dystrybucja wieloplatformowa**:
   - Windows: `MaroFFB_Studio_Windows.exe` (przenośny) oraz `MaroFFB_Studio_Setup.exe` (instalator Inno Setup)
-  - Linux: `MaroFFB_Studio_Linux`, `MaroFFB_Studio-x86_64.AppImage`, `MaroFFB_Studio-x86_64.flatpak`, `.deb` (Debian/Ubuntu), `.rpm` (Fedora), `.pkg.tar.zst` (Arch Linux / CachyOS)
+  - Linux: `MaroFFB_Studio_Linux`, `MaroFFB_Studio-x86_64.flatpak`, `.deb` (Debian/Ubuntu), `.rpm` (Fedora), `.pkg.tar.zst` (Arch Linux / CachyOS)
   - Mody: `FS22_maroFfb.zip`, `FS25_maroFfb.zip`
   - Integralność: `SHA256SUMS.txt` oraz `sbom.cdx.json`
 
@@ -32,7 +32,6 @@
 - **Debian / Ubuntu:** `sudo apt install ./maroffb-studio_2.0.0_amd64.deb`
 - **Fedora:** `sudo dnf install ./maroffb-studio-2.0.0-1.x86_64.rpm`
 - **Arch / CachyOS:** `sudo pacman -U ./maroffb-studio-2.0.0-1-x86_64.pkg.tar.zst`
-- **AppImage:** `chmod +x MaroFFB_Studio-x86_64.AppImage && ./MaroFFB_Studio-x86_64.AppImage`
 - **Flatpak:** `flatpak install --user MaroFFB_Studio-x86_64.flatpak`
 - **Mody FS22 / FS25:** skopiuj `FS22_maroFfb.zip` / `FS25_maroFfb.zip` do `Documents/My Games/FarmingSimulator2022/mods/` (lub użyj zakładki *Instalator* w aplikacji).
 
