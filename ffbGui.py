@@ -1899,6 +1899,7 @@ class FFBMainWindow(QMainWindow):
             return
         game_id = "FS25" if "2025" in folder or "25" in os.path.basename(folder) else "FS22"
         entry = self.game_discovery.add_manual(game_id, folder)
+        self.fs_bridge.register_game_dir(entry.game_id, entry.game_dir)
         self._discovered_games.append(entry)
         self._refresh_games_list()
         self.append_log(f"Dodano ręcznie {entry.game_id}: {entry.mods_dir}")

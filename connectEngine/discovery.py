@@ -120,6 +120,9 @@ class GameDiscovery:
                 os.path.join(self.home, ".steam", "steam"),
                 os.path.join(self.home, ".steam", "root"),
                 os.path.join(self.home, ".local", "share", "Steam"),
+                os.path.join(self.home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+                os.path.join(self.home, ".var", "app", "com.valvesoftware.Steam", ".steam", "steam"),
+                os.path.join(self.home, ".var", "app", "com.valvesoftware.Steam", ".steam", "root"),
                 "/usr/lib/steam",
             ]
         for c in candidates:

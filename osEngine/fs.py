@@ -38,10 +38,13 @@ class FSBridge:
         candidates.append(("FS22", os.path.join(win_docs, "FarmingSimulator2022")))
         candidates.append(("FS25", os.path.join(win_docs, "FarmingSimulator2025")))
 
-        # Popularne lokalizacje Proton / Steam na Linuksie
+        # Popularne lokalizacje Proton / Steam na Linuksie (natywny + Flatpak)
         steam_roots = [
             os.path.join(home, ".steam", "steam"),
+            os.path.join(home, ".steam", "root"),
             os.path.join(home, ".local", "share", "Steam"),
+            os.path.join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+            os.path.join(home, ".var", "app", "com.valvesoftware.Steam", ".steam", "steam"),
             "/home/neon/dyski/nvme/SteamLibrary",
         ]
         # FS22 AppID = 1248130, FS25 AppID = 2300320
@@ -65,6 +68,15 @@ class FSBridge:
                     folder,
                 )
                 candidates.append((game, pfx_dir))
+
+        # Użyj GameDiscovery (libraryfolders.vdf, Heroic, Legendary itp.)
+        try:
+            from connectEngine.discovery import GameDiscovery
+            for entry in GameDiscovery().scan():
+                if entry.game_dir:
+                    candidates.append((entry.game_id, entry.game_dir))
+        except Exception:
+            pass
 
         # Deduplikacja z zachowaniem kolejności
         seen = set()
@@ -105,6 +117,23 @@ class FSBridge:
             target.append(os.path.join(base_dir, "mods", mod_name))
 
         return list(dict.fromkeys(fs22_paths)), list(dict.fromkeys(fs25_paths))
+
+    def register_game_dir(self, game_id: str, game_dir: str):
+        """Dodaje ręcznie wskazany katalog gry do ścieżek telemetrii, radia i modów."""
+        if not game_dir:
+            return
+        tel_p = os.path.join(game_dir, "modSettings", "maroffb_telemetry.json")
+        cmd_p = os.path.join(game_dir, "modSettings", "maroffb_music_cmd.json")
+        if tel_p not in self.telemetry_paths:
+            self.telemetry_paths.append(tel_p)
+        if cmd_p not in self.music_cmd_paths:
+            self.music_cmd_paths.append(cmd_p)
+        mod_name = "FS22_maroFfb" if game_id == "FS22" else "FS25_maroFfb"
+        target_list = self.fs22_mod_paths if game_id == "FS22" else self.fs25_mod_paths
+        for suffix in (f"{mod_name}.zip", mod_name):
+            mp = os.path.join(game_dir, "mods", suffix)
+            if mp not in target_list:
+                target_list.append(mp)
 
     def _init_udp(self):
         try:

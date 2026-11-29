@@ -1,4 +1,4 @@
-BUILD_DIR = build
+aBUILD_DIR = build
 COMMON_SRC = maroFfbCommon
 PORT_FS22_DIR = portFs/fs22
 PORT_FS25_DIR = portFs/fs25
