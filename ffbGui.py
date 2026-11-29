@@ -211,41 +211,50 @@ class FFBMainWindow(QMainWindow):
         self.autoffb_enabled = True
 
     def init_tab_yt(self):
-        """Zakładka integracji YouTube Music z synchronizacją wieloosobową co do 1 sekundy przez Farming Simulator."""
+        """Zakładka integracji YouTube Music z wyborem kanału X.YZ i rolą Hosta / Odbiornika."""
         layout = QVBoxLayout(self.tab_yt)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        # Górny panel statusu synchronizacji
-        sync_panel = QFrame()
-        sync_panel.setObjectName("Card")
-        sync_layout = QHBoxLayout(sync_panel)
-        sync_layout.setContentsMargins(16, 10, 16, 10)
-        sync_layout.setSpacing(14)
+        # Panel wyboru kanału radiowego i roli
+        channel_card = QFrame()
+        channel_card.setObjectName("Card")
+        ch_layout = QHBoxLayout(channel_card)
+        ch_layout.setContentsMargins(16, 12, 16, 12)
+        ch_layout.setSpacing(12)
 
-        lbl_yt_icon = QLabel("♪ YT SYNC")
-        lbl_yt_icon.setObjectName("YTTitle")
-        sync_layout.addWidget(lbl_yt_icon)
+        lbl_ch_icon = QLabel("📻 KANAŁ:")
+        lbl_ch_icon.setObjectName("SectionHeader")
+        ch_layout.addWidget(lbl_ch_icon)
 
-        self.lbl_sync_status = QLabel("Tryb: Oczekiwanie na graczy...")
-        self.lbl_sync_status.setStyleSheet("color: #38bdf8; font-weight: 700; font-size: 13px;")
-        sync_layout.addWidget(self.lbl_sync_status)
+        self.input_channel = QLineEdit("1.00")
+        self.input_channel.setFixedWidth(75)
+        self.input_channel.setAlignment(Qt.AlignCenter)
+        self.input_channel.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; background-color: #11141c; border: 1px solid #2c3547; border-radius: 6px; padding: 4px;")
+        self.input_channel.setInputMask("9.99")
+        ch_layout.addWidget(self.input_channel)
 
-        sync_layout.addStretch()
+        self.btn_set_channel = QPushButton("Ustaw Kanał")
+        self.btn_set_channel.setObjectName("NavBtn")
+        self.btn_set_channel.setCursor(Qt.PointingHandCursor)
+        self.btn_set_channel.clicked.connect(self.apply_channel_change)
+        ch_layout.addWidget(self.btn_set_channel)
 
-        self.btn_broadcast_current = QPushButton("Podziel się moim utworem ze wszystkimi w FS")
-        self.btn_broadcast_current.setObjectName("PrimaryButton")
-        self.btn_broadcast_current.setCursor(Qt.PointingHandCursor)
-        self.btn_broadcast_current.clicked.connect(self.broadcast_current_track)
-        sync_layout.addWidget(self.btn_broadcast_current)
+        ch_layout.addSpacing(16)
 
-        self.btn_sync_toggle = QPushButton("Auto-Sync z Serwerem FS: WŁĄCZONY")
-        self.btn_sync_toggle.setObjectName("NavBtn")
-        self.btn_sync_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_sync_toggle.clicked.connect(self.toggle_music_sync)
-        sync_layout.addWidget(self.btn_sync_toggle)
+        self.btn_host_toggle = QPushButton("Rola: NADAJNIK (Host)")
+        self.btn_host_toggle.setObjectName("PrimaryButton")
+        self.btn_host_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_host_toggle.clicked.connect(self.toggle_host_role)
+        ch_layout.addWidget(self.btn_host_toggle)
 
-        layout.addWidget(sync_panel)
+        ch_layout.addStretch()
+
+        self.lbl_sync_status = QLabel("Stan: Gotowy do transmisji na kanale 1.00")
+        self.lbl_sync_status.setStyleSheet("color: #94a3b8; font-weight: 600; font-size: 12px;")
+        ch_layout.addWidget(self.lbl_sync_status)
+
+        layout.addWidget(channel_card)
 
         # WebEngine Browser dla YouTube Music / Premium
         profile_dir = os.path.expanduser("~/.local/share/MaroFFB_YT/profile")
@@ -266,25 +275,47 @@ class FFBMainWindow(QMainWindow):
         layout.addWidget(self.yt_browser, stretch=1)
 
         # Śledzenie synchronizacji
-        self.auto_sync_enabled = True
+        self.is_channel_host = True
+        self.current_channel = "1.00"
         self.last_synced_url = ""
         self.last_synced_pos = -1.0
 
-    def toggle_music_sync(self):
-        self.auto_sync_enabled = not self.auto_sync_enabled
-        if self.auto_sync_enabled:
-            self.btn_sync_toggle.setText("Auto-Sync z Serwerem FS: WŁĄCZONY")
-            self.btn_sync_toggle.setStyleSheet("color: #10b981;")
-        else:
-            self.btn_sync_toggle.setText("Auto-Sync z Serwerem FS: WYŁĄCZONY")
-            self.btn_sync_toggle.setStyleSheet("color: #ef4444;")
+        # Pętla nadawcza Hosta (co 1 sekunda aktualizuje stan w FS)
+        self.host_broadcast_timer = QTimer(self)
+        self.host_broadcast_timer.setInterval(1000)
+        self.host_broadcast_timer.timeout.connect(self.auto_broadcast_if_host)
+        self.host_broadcast_timer.start()
 
-    def broadcast_current_track(self):
-        """Pobiera aktualny tytuł i czas z YouTube w przeglądarce i wysyła do FS."""
+    def apply_channel_change(self):
+        ch = self.input_channel.text().strip()
+        if ch:
+            self.current_channel = ch
+            self.fs_bridge.broadcast_music("", "", 0, False, channel=self.current_channel, is_host=self.is_channel_host)
+            self.lbl_sync_status.setText(f"Przełączono na kanał: {self.current_channel} MHz")
+
+    def toggle_host_role(self):
+        self.is_channel_host = not self.is_channel_host
+        if self.is_channel_host:
+            self.btn_host_toggle.setText("Rola: NADAJNIK (Host)")
+            self.btn_host_toggle.setStyleSheet("background: #0284c7; color: white;")
+            self.lbl_sync_status.setText(f"Jesteś HOSTEM kanału {self.current_channel} (FS przesyła Twoją muzykę reszcie)")
+        else:
+            self.btn_host_toggle.setText("Rola: ODBIORNIK (Słuchacz)")
+            self.btn_host_toggle.setStyleSheet("background: #202634; color: #94a3b8;")
+            self.lbl_sync_status.setText(f"Słuchasz kanału {self.current_channel} (Dźwięk leci przez radio FS)")
+
+        self.apply_channel_change()
+
+    def auto_broadcast_if_host(self):
+        """Jeśli jesteśmy hostem, automatycznie pobieramy stan YouTube i synchronizujemy co 1 sekundę z serwerem FS."""
+        if not self.is_channel_host:
+            return
+
         current_url = self.yt_browser.url().toString()
         title = self.yt_browser.title().replace(" - YouTube Music", "").replace(" - YouTube", "").strip()
+        if not current_url.startswith("http"):
+            return
 
-        # Zapytaj odtwarzacz HTML5 o aktualną pozycję odtwarzania w sekundach
         js_code = """
         (function() {
             var v = document.querySelector('video');
@@ -301,8 +332,7 @@ class FFBMainWindow(QMainWindow):
                 pos = float(res.get("pos", 0.0))
                 playing = bool(res.get("playing", True))
 
-            self.fs_bridge.broadcast_music(title, current_url, pos, playing)
-            self.lbl_sync_status.setText(f"Rozgłoszono: '{title}' [{pos:.0f}s] do wszystkich graczy!")
+            self.fs_bridge.broadcast_music(title, current_url, pos, playing, channel=self.current_channel, is_host=True)
 
         self.yt_page.runJavaScript(js_code, on_video_state)
 
