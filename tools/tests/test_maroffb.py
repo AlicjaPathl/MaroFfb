@@ -381,6 +381,41 @@ class TestMaroFfbV1(unittest.TestCase):
         f_turn = eng.compute(t_turn, dt=0.02)
         self.assertGreater(abs(f_turn), 1500.0, "Dla 1.6-1.8 Nm booster powinien wygenerować mocną siłę oporu w zakręcie")
 
+    def test_ql_shader_vm_and_memory_addressing(self):
+        from ffbEngine.ql import QLShaderVM
+
+        shader_code = """
+        // QL Shader Test Kernel
+        in float speed_kmh   : @0x10;
+        in float steer_angle : @0x14;
+        in float4 wheel_slip : @0x20;
+
+        uniform float bump_amp = 600.0;
+        uniform float low_torque_boost = 1.45;
+
+        void main() {
+            float avg_slip = (wheel_slip[0] + wheel_slip[1]) * 0.5;
+            float wave = sin(speed_kmh * 0.1) * bump_amp;
+            float raw = wave * (1.0 + avg_slip * 2.0);
+
+            if (abs(raw) > 200.0) {
+                raw = raw * low_torque_boost;
+            }
+            out_force = clamp(raw, -32767.0, 32767.0);
+        }
+        """
+
+        vm = QLShaderVM.from_source(shader_code)
+        self.assertIn("main", vm.functions)
+        self.assertEqual(vm.uniforms.get("bump_amp"), 600.0)
+
+        # Ingest telemetry via registers
+        vm.load_telemetry({"speed": 35.0, "steer": 0.2, "slip": 0.15})
+        force = vm.execute_main()
+        self.assertIsInstance(force, float)
+        self.assertNotEqual(force, 0.0)
+        self.assertLessEqual(abs(force), 32767.0)
+
 
 if __name__ == "__main__":
     unittest.main()

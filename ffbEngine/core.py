@@ -26,6 +26,12 @@ from .effects.collision import CollisionImpactEffect
 from .filters.low_pass import LowPassFilter
 from .filters.soft_lock import SoftLockFilter
 
+from .physics.steering_rack import SteeringRackPhysics
+from .physics.terrain_synthesizer import TerrainSynthesizer
+from .physics.drivetrain_harmonics import DrivetrainHarmonics
+from .physics.wheel_torque_adapter import LowTorqueWheelAdapter
+from .games import get_game_adapter, AbstractGameAdapter, GameTelemetryFrame
+
 
 class FFBPhysicsEngine:
     """Game-independent Force Feedback physics synthesis engine."""
@@ -36,10 +42,23 @@ class FFBPhysicsEngine:
         self.ql_manager = self.terrain_registry.ql_manager
         self.active_terrain_key = "asphalt"
         self.sim_step = 0.0
+        self.active_game_id = "fs22"
+        self.game_adapter: AbstractGameAdapter = get_game_adapter("fs22")
 
         # Subsystems
         self.kinematics = VehicleKinematics()
         self.tire_model = TireModel()
+        self.steering_rack = SteeringRackPhysics()
+        self.terrain_synthesizer = TerrainSynthesizer()
+        self.drivetrain_harmonics = DrivetrainHarmonics()
+        self.wheel_adapter = LowTorqueWheelAdapter(
+            wheel_peak_torque_nm=self.config.wheel_peak_torque_nm,
+            gamma=0.72,
+            boost_factor=self.config.low_torque_boost_factor,
+            min_perceptible_force=self.config.min_force_boost,
+            highway_stabilizer=True,
+        )
+
         self.engine_effect = EngineVibrationEffect(gain=self.config.engine_vibration_gain)
         self.damper_effect = DamperEffect(gain=self.config.damper_gain)
         self.centering_effect = CenteringEffect(gain=self.config.centering_gain, deadzone=self.config.deadzone)
@@ -61,6 +80,11 @@ class FFBPhysicsEngine:
             "shift": 0,
             "total": 0,
         }
+
+    def set_game(self, game_id: str) -> None:
+        """Selects active simulator (fs22, fs25, ets2, ac, beamng)."""
+        self.active_game_id = game_id.lower().strip()
+        self.game_adapter = get_game_adapter(self.active_game_id)
 
     # Backward-compatible gain properties
     @property
@@ -262,6 +286,12 @@ class FFBPhysicsEngine:
             "total": clamped,
         }
         return clamped
+
+    def compute_from_game_frame(self, frame: GameTelemetryFrame, dt: float = 0.02) -> int:
+        """Processes a GameTelemetryFrame into a force."""
+        if frame.surface_id and frame.surface_id in self.terrain_registry.get_available():
+            self.set_terrain(frame.surface_id)
+        return self.compute(frame.to_physics_dict(), dt=dt)
 
     def apply_to_device(self, device_manager: Any, telemetry: dict, dt: float = 0.02) -> int:
         """Sends synthesized force to hardware device manager."""
