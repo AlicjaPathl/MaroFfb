@@ -124,7 +124,7 @@ class RadioSlot:
             var title = titleEl ? titleEl.textContent.trim() : document.title.replace(' - YouTube Music', '').replace(' - YouTube', '').trim();
             return JSON.stringify({
                 pos: v ? (v.currentTime || 0) : 0,
-                playing: v ? (!v.paused) : false,
+                playing: v ? (!v.paused && !v.ended) : false,
                 title: title,
                 url: url
             });

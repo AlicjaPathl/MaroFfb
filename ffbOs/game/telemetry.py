@@ -235,10 +235,7 @@ class FSBridge:
         """Atomically write text/XML/JSON file, falling back to direct write if locked on Windows."""
         try:
             parent = os.path.dirname(path)
-            if not path.startswith("/dev/shm"):
-                game_root = os.path.dirname(parent)
-                if not os.path.isdir(game_root):
-                    return
+            if parent:
                 os.makedirs(parent, exist_ok=True)
 
             tmp_path = f"{path}.tmp"

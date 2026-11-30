@@ -211,6 +211,128 @@ class TestMaroFfbV1(unittest.TestCase):
         sync_state.update_from_sync(url="https://music.youtube.com/watch?v=1", track_name="Test", pos_ms=1200, is_playing=True, host_name="Host", channel="1.50")
         self.assertGreaterEqual(sync_state.get_current_pos_ms(), 1200.0)
 
+    def test_radio_audio_manager_and_auto_mute(self):
+        from radioEngine.audio_manager import RadioAudioManager, VOICE_APP_PROCESSES
+        am = RadioAudioManager()
+        self.assertFalse(am.browser_muted)
+
+        mute_log = []
+        am.set_mute_callback(lambda val: mute_log.append(val))
+
+        # Toggle mute
+        res = am.toggle_browser_muted()
+        self.assertTrue(res)
+        self.assertTrue(am.browser_muted)
+        self.assertEqual(mute_log, [True])
+
+        res2 = am.toggle_browser_muted()
+        self.assertFalse(res2)
+        self.assertFalse(am.browser_muted)
+        self.assertEqual(mute_log, [True, False])
+
+        # Voice apps detection method test (should execute without error)
+        detected = RadioAudioManager.detect_active_voice_apps()
+        self.assertIsInstance(detected, list)
+        self.assertIn("discord", VOICE_APP_PROCESSES)
+        self.assertIn("signal", VOICE_APP_PROCESSES)
+
+    def test_radio_js_injector_scripts(self):
+        from radioEngine.js_injector import RadioJSInjector
+        sync_js = RadioJSInjector.build_sync_js(target_sec=45.2, playing=True, max_drift_sec=0.5)
+        self.assertIn("45.200", sync_js)
+        self.assertIn("0.500", sync_js)
+        self.assertIn("v.play()", sync_js)
+
+        pause_js = RadioJSInjector.build_sync_js(target_sec=10.0, playing=False)
+        self.assertIn("v.pause()", pause_js)
+
+        ad_skip_js = RadioJSInjector.build_ad_skip_js()
+        self.assertIn(".ytp-ad-skip-button", ad_skip_js)
+
+        anti_pause_js = RadioJSInjector.build_anti_pause_js()
+        self.assertIn("confirmBtn", anti_pause_js)
+
+    def test_ffb_modular_effects_and_filters(self):
+        from ffbEngine.effects.engine import EngineVibrationEffect
+        from ffbEngine.effects.damper import DamperEffect
+        from ffbEngine.effects.centering import CenteringEffect
+        from ffbEngine.effects.shift import GearShiftEffect
+        from ffbEngine.effects.slip import WheelSlipEffect
+        from ffbEngine.effects.collision import CollisionImpactEffect
+        from ffbEngine.filters.low_pass import LowPassFilter
+        from ffbEngine.filters.deadzone import DeadzoneFilter
+        from ffbEngine.filters.soft_lock import SoftLockFilter
+
+        # Engine vibration
+        vibe = EngineVibrationEffect(gain=1.0)
+        self.assertEqual(vibe.calculate(0.0, rpm=300, speed=0.0, gear=1), 0.0)
+        vibe_val = vibe.calculate(1.0, rpm=1800, speed=20.0, gear=3)
+        self.assertNotEqual(vibe_val, 0.0)
+
+        # Damper & scrub
+        damper = DamperEffect(gain=1.0)
+        d_val = damper.calculate(speed=0.0, steer_vel=1.5, mass_norm=1.0)
+        self.assertLess(d_val, 0.0)  # Resists rotation
+
+        # Centering SAT
+        centering = CenteringEffect(gain=1.0, deadzone=0.025)
+        c_val = centering.calculate(steer=0.5, speed=30.0, mass_norm=1.0, brake_load=1.0, grip_factor=1.0)
+        self.assertLess(c_val, 0.0)  # Pulls toward center
+
+        # Gear shift impulse (between gears 1 -> 2)
+        shift = GearShiftEffect(gain=1.0)
+        shift.update_gear(gear=1, speed=10.0)
+        shift.update_gear(gear=2, speed=10.0)
+        shift_val = shift.calculate(dt=0.02)
+        self.assertGreater(shift_val, 0.0)
+
+        # Slip rumble
+        slip = WheelSlipEffect(gain=1.0)
+        self.assertEqual(slip.calculate(0.0, slip=0.10), 0.0)
+        self.assertNotEqual(slip.calculate(1.0, slip=0.50), 0.0)
+
+        # Collision impact
+        col = CollisionImpactEffect(gain=1.0, threshold=85.0)
+        col.check_impact(-120.0)
+        self.assertNotEqual(col.calculate(0.02), 0.0)
+
+        # Filters
+        lp = LowPassFilter(time_constant=0.035, initial_value=0.0)
+        out = lp.apply(100.0, dt=0.02)
+        self.assertGreater(out, 0.0)
+        self.assertLess(out, 100.0)
+
+        dz = DeadzoneFilter.apply_deadzone(0.01, deadzone=0.025)
+        self.assertEqual(dz, 0.0)
+        dz2 = DeadzoneFilter.apply_deadzone(0.10, deadzone=0.025)
+        self.assertAlmostEqual(dz2, 0.075)
+
+        sl = SoftLockFilter(max_angle_deg=900.0, enabled=True)
+        self.assertEqual(sl.calculate_barrier_force(0.8), 0.0)
+        self.assertLess(sl.calculate_barrier_force(1.2), 0.0)
+
+    def test_ffb_terrain_surfaces_and_mud(self):
+        from ffbEngine.terrain import TerrainRegistry, MudTerrain, AsphaltTerrain, FieldTerrain
+        reg = TerrainRegistry()
+        terrains = reg.get_available()
+        self.assertIn("asphalt", terrains)
+        self.assertIn("mud", terrains)
+        self.assertIn("field", terrains)
+        self.assertIn("grass", terrains)
+        self.assertIn("gravel", terrains)
+
+        mud = reg.get("mud")
+        self.assertIsInstance(mud, MudTerrain)
+        f_mud = mud.calculate_force(sim_step=1.0, speed=15.0, slip=0.2, mass=6.0)
+        self.assertIsInstance(f_mud, float)
+
+    def test_ffb_os_device_manager(self):
+        from ffbOs import get_device_manager, BaseDeviceManager
+        mgr = get_device_manager()
+        self.assertIsInstance(mgr, BaseDeviceManager)
+        devs = mgr.list_ffb_devices()
+        self.assertIsInstance(devs, list)
+
 
 if __name__ == "__main__":
     unittest.main()

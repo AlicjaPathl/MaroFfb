@@ -32,6 +32,10 @@ _JS_CHECK_AD = """
     // Czas trwania reklamy
     var adDuration = 0;
     if (isAd) {
+        var skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button.ytp-ad-skip-button-modern, .videoAdUiSkipButton');
+        if (skipBtn) {
+            try { skipBtn.click(); } catch(e) {}
+        }
         adDuration = Math.round((video.duration || 30) * 1000);
         var remaining = document.querySelector('.ytp-ad-duration-remaining');
         if (remaining && remaining.textContent) {
