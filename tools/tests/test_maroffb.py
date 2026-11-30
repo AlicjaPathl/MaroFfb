@@ -135,7 +135,10 @@ class TestMaroFfbV1(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         win = ffbGui.FFBMainWindow()
-        self.assertEqual(win.tabs.count(), 8)
+        self.assertEqual(win.tabs.count(), 9)
+        self.assertTrue(hasattr(win, "tab_ql_compile"))
+        self.assertTrue(hasattr(win, "btn_ql_good"))
+        self.assertGreaterEqual(win.ql_test_list.count(), 3)
         self.assertTrue(hasattr(win, "slider_fs_centering"))
         self.assertTrue(hasattr(win, "btn_check_update"))
         self.assertTrue(hasattr(win, "_prompt_first_run_install"))

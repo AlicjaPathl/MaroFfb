@@ -2,6 +2,7 @@
 import sys
 import os
 import json
+import math
 import platform
 import threading
 from datetime import datetime
@@ -77,6 +78,8 @@ class FFBMainWindow(QMainWindow):
     _sig_update_checked = Signal(object, bool)
     _sig_update_progress = Signal(int, str)
     _sig_update_finished = Signal(bool, str)
+    _sig_ql_log = Signal(str)
+    _sig_ql_compile_finished = Signal(bool, int, int)
 
     def __init__(self):
         super().__init__()
@@ -113,6 +116,8 @@ class FFBMainWindow(QMainWindow):
         self._sig_update_checked.connect(self._on_update_checked_ui)
         self._sig_update_progress.connect(self._on_update_progress_ui)
         self._sig_update_finished.connect(self._on_update_finished_ui)
+        self._sig_ql_log.connect(self._ql_append_log)
+        self._sig_ql_compile_finished.connect(self._ql_on_compile_finished)
 
         # First-run install: jeśli nie jesteśmy zainstalowani w stałej lokalizacji, proponuj instalację
         if getattr(sys, "frozen", False) and not is_installed() and not is_running_from_install_dir():
@@ -162,6 +167,18 @@ class FFBMainWindow(QMainWindow):
         self.auto_mute_timer = QTimer(self)
         self.auto_mute_timer.setInterval(3000)
         self.auto_mute_timer.timeout.connect(self._radio_auto_mute_check)
+
+        # Odtwarzanie scenariuszy po kompilacji QL (50 ms)
+        self.ql_play_timer = QTimer(self)
+        self.ql_play_timer.setInterval(50)
+        self.ql_play_timer.timeout.connect(self._ql_play_tick)
+        self._ql_round = 0
+        self._ql_batch: list = []
+        self._ql_scene_index = 0
+        self._ql_scene_elapsed = 0.0
+        self._ql_play_t = 0.0
+        self._ql_busy = False
+        self._ql_accepted = False
 
         self.init_ui()
         self._populate_ql_selectors()
@@ -319,6 +336,10 @@ class FFBMainWindow(QMainWindow):
         self.tab_diagnostics = QWidget()
         self.init_tab_diagnostics()
         self.tabs.addTab(self.tab_diagnostics, "Diagnostyka & Logi")
+
+        self.tab_ql_compile = QWidget()
+        self.init_tab_ql_compile()
+        self.tabs.addTab(self.tab_ql_compile, "⚙️ Kompilacja QL")
 
         content_layout.addWidget(self.tabs, stretch=1)
         main_layout.addWidget(content_widget, stretch=1)
@@ -2568,6 +2589,399 @@ class FFBMainWindow(QMainWindow):
         self._last_bottom_state = None
         self.update_bottom_status_bar(False)
 
+    # Pula scenariuszy odtwarzanych na kierownicy po kompilacji.
+    # Każda odrzucona runda bierze kolejną trójkę i kompiluje od nowa.
+    _QL_SCENARIO_POOL = [
+        {"title": "Autostrada, prosta", "terrain": "asphalt", "speed": 90, "steer": 0.02, "slip": 0.0, "rpm": 1650, "mass": 18.0, "seconds": 5},
+        {"title": "Łagodny zakręt na szutrze", "terrain": "gravel", "speed": 42, "steer": 0.38, "slip": 0.08, "rpm": 1900, "mass": 12.0, "seconds": 5},
+        {"title": "Zaorane pole, wolno", "terrain": "field", "speed": 12, "steer": 0.18, "slip": 0.22, "rpm": 1450, "mass": 8.5, "seconds": 5},
+        {"title": "Błoto i buksowanie", "terrain": "mud", "speed": 8, "steer": 0.28, "slip": 0.45, "rpm": 1300, "mass": 9.0, "seconds": 5},
+        {"title": "Łąka, kosiarka", "terrain": "grass", "speed": 16, "steer": 0.12, "slip": 0.06, "rpm": 2100, "mass": 6.0, "seconds": 5},
+        {"title": "Ostry zakręt na asfalcie", "terrain": "asphalt", "speed": 55, "steer": 0.72, "slip": 0.14, "rpm": 2400, "mass": 4.2, "seconds": 5},
+        {"title": "Głęboka koleina", "terrain": "field", "speed": 7, "steer": 0.55, "slip": 0.38, "rpm": 1100, "mass": 14.0, "seconds": 6},
+        {"title": "Szuter, szybszy przejazd", "terrain": "gravel", "speed": 68, "steer": 0.22, "slip": 0.11, "rpm": 2200, "mass": 3.5, "seconds": 5},
+        {"title": "Trawa, ślizg w zakręcie", "terrain": "grass", "speed": 28, "steer": 0.48, "slip": 0.30, "rpm": 1800, "mass": 5.5, "seconds": 5},
+    ]
+
+    def init_tab_ql_compile(self):
+        layout = QVBoxLayout(self.tab_ql_compile)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(14)
+
+        header = QHBoxLayout()
+        title = QLabel("Kompilacja QL — testy odczucia")
+        title.setObjectName("SectionHeader")
+        header.addWidget(title)
+        header.addStretch()
+        self.lbl_ql_status = QLabel("● DO ZROBIENIA")
+        self.lbl_ql_status.setObjectName("UdpStatusOffline")
+        header.addWidget(self.lbl_ql_status)
+        layout.addLayout(header)
+
+        hint = QLabel(
+            "Najpierw kompiluje się cała baza QL, potem odtwarzają się trzy scenariusze na kierownicy. "
+            "Jeśli odczucie jest dobre, kliknij Dobrze. Jeśli nie — dostajesz kolejną trójkę, wszystko kompiluje się od nowa i grasz jeszcze raz."
+        )
+        hint.setObjectName("MutedLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        body = QHBoxLayout()
+        body.setSpacing(14)
+
+        left = QFrame()
+        left.setObjectName("Card")
+        left.setFixedWidth(320)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(14, 14, 14, 14)
+        left_layout.setSpacing(10)
+
+        lbl_tests = QLabel("Testy do zrobienia")
+        lbl_tests.setObjectName("SectionHeader")
+        left_layout.addWidget(lbl_tests)
+
+        self.ql_test_list = QListWidget()
+        self.ql_test_list.setObjectName("PresetList")
+        left_layout.addWidget(self.ql_test_list, stretch=1)
+
+        wheel_row = QVBoxLayout()
+        wheel_row.setSpacing(6)
+        lbl_wheel = QLabel("Kierownica docelowa kompilacji")
+        lbl_wheel.setObjectName("MutedLabel")
+        wheel_row.addWidget(lbl_wheel)
+        self.combo_ql_wheel = QComboBox()
+        from ffbEngine.ql.compiler import KNOWN_WHEEL_PROFILES
+        for key, profile in KNOWN_WHEEL_PROFILES.items():
+            self.combo_ql_wheel.addItem(f"{profile.display_name}", key)
+        guess = self._ql_guess_wheel_id()
+        guess_idx = self.combo_ql_wheel.findData(guess)
+        if guess_idx >= 0:
+            self.combo_ql_wheel.setCurrentIndex(guess_idx)
+        wheel_row.addWidget(self.combo_ql_wheel)
+        left_layout.addLayout(wheel_row)
+
+        body.addWidget(left)
+
+        right = QFrame()
+        right.setObjectName("Card")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(16, 14, 16, 14)
+        right_layout.setSpacing(10)
+
+        self.lbl_ql_now = QLabel("Czekam na kompilację.")
+        self.lbl_ql_now.setObjectName("SectionHeader")
+        self.lbl_ql_now.setWordWrap(True)
+        right_layout.addWidget(self.lbl_ql_now)
+
+        self.ql_progress = QProgressBar()
+        self.ql_progress.setRange(0, 100)
+        self.ql_progress.setValue(0)
+        self.ql_progress.setFormat("Gotowe do kompilacji")
+        right_layout.addWidget(self.ql_progress)
+
+        self.ql_force_bar = QProgressBar()
+        self.ql_force_bar.setObjectName("TorqueBar")
+        self.ql_force_bar.setRange(0, 100)
+        self.ql_force_bar.setValue(0)
+        self.ql_force_bar.setFormat("Siła FFB: 0")
+        right_layout.addWidget(self.ql_force_bar)
+
+        self.ql_log = QTextEdit()
+        self.ql_log.setObjectName("InfoConsole")
+        self.ql_log.setReadOnly(True)
+        right_layout.addWidget(self.ql_log, stretch=1)
+
+        body.addWidget(right, stretch=1)
+        layout.addLayout(body, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(12)
+
+        self.btn_ql_run = QPushButton("Kompiluj i graj")
+        self.btn_ql_run.setObjectName("PrimaryButton")
+        self.btn_ql_run.setCursor(Qt.PointingHandCursor)
+        self.btn_ql_run.clicked.connect(self._ql_start_compile)
+        btn_row.addWidget(self.btn_ql_run)
+
+        self.btn_ql_good = QPushButton("Dobrze")
+        self.btn_ql_good.setObjectName("SuccessButton")
+        self.btn_ql_good.setCursor(Qt.PointingHandCursor)
+        self.btn_ql_good.setEnabled(False)
+        self.btn_ql_good.clicked.connect(self._ql_accept)
+        btn_row.addWidget(self.btn_ql_good)
+
+        self.btn_ql_again = QPushButton("Jeszcze raz")
+        self.btn_ql_again.setCursor(Qt.PointingHandCursor)
+        self.btn_ql_again.setEnabled(False)
+        self.btn_ql_again.clicked.connect(self._ql_reject_and_replay)
+        btn_row.addWidget(self.btn_ql_again)
+
+        layout.addLayout(btn_row)
+
+        self._ql_build_batch(self._ql_round)
+        self._ql_refresh_test_list()
+
+    def _ql_guess_wheel_id(self) -> str:
+        name = (getattr(self.device_manager, "device_name", "") or "").lower()
+        text = ""
+        if hasattr(self, "device_combo"):
+            text = (self.device_combo.currentText() or "").lower()
+        blob = f"{name} {text}"
+        if "cobra" in blob:
+            return "cobra_gt987"
+        if "driving force" in blob or "dfgt" in blob:
+            return "logitech_dfgt"
+        if "g29" in blob or "g920" in blob or "g923" in blob:
+            return "logitech_g29"
+        if "t300" in blob or "t150" in blob or "thrustmaster" in blob:
+            return "thrustmaster_t300"
+        if "fanatec" in blob or "csl" in blob or "moza" in blob:
+            return "fanatec_csl_dd"
+        if "simucube" in blob:
+            return "simucube_pro"
+        return "generic_1_8nm"
+
+    def _ql_build_batch(self, round_index: int):
+        pool = self._QL_SCENARIO_POOL
+        start = (round_index * 3) % len(pool)
+        self._ql_batch = [dict(pool[(start + i) % len(pool)]) for i in range(3)]
+        for i, scene in enumerate(self._ql_batch):
+            scene["title"] = f"Runda {round_index + 1}: {scene['title']}"
+            scene["_done"] = False
+            scene["_index"] = i
+
+    def _ql_refresh_test_list(self, active: int = -1):
+        self.ql_test_list.clear()
+        for i, scene in enumerate(self._ql_batch):
+            if scene.get("_done"):
+                mark = "✓"
+            elif i == active:
+                mark = "▶"
+            else:
+                mark = "○"
+            self.ql_test_list.addItem(QListWidgetItem(f"{mark}  {scene['title']}"))
+        if 0 <= active < self.ql_test_list.count():
+            self.ql_test_list.setCurrentRow(active)
+
+    def _ql_set_status(self, text: str, offline: bool):
+        self.lbl_ql_status.setText(text)
+        self.lbl_ql_status.setObjectName("UdpStatusOffline" if offline else "UdpStatusOnline")
+        self._repolish(self.lbl_ql_status)
+
+    def _ql_append_log(self, line: str):
+        self.ql_log.append(line)
+
+    def _ql_output_dir(self) -> str:
+        out = os.path.join(os.path.dirname(self._get_profile_path()), "ql_build")
+        os.makedirs(out, exist_ok=True)
+        return out
+
+    def _ql_start_compile(self):
+        if self._ql_busy:
+            return
+        if self.ql_play_timer.isActive():
+            self.ql_play_timer.stop()
+            self.device_manager.stop_force()
+        self._ql_busy = True
+        self._ql_accepted = False
+        self.btn_ql_run.setEnabled(False)
+        self.btn_ql_good.setEnabled(False)
+        self.btn_ql_again.setEnabled(False)
+        self.combo_ql_wheel.setEnabled(False)
+        self.ql_force_bar.setValue(0)
+        self.ql_force_bar.setFormat("Siła FFB: 0")
+        self.ql_progress.setValue(4)
+        self.ql_progress.setFormat("Kompilacja bazy QL…")
+        self._ql_set_status("● KOMPILACJA", True)
+        self.lbl_ql_now.setText(f"Runda {self._ql_round + 1}: kompiluję skrypty i bazę QL.")
+        for scene in self._ql_batch:
+            scene["_done"] = False
+        self._ql_refresh_test_list()
+        self._ql_append_log(f"— Runda {self._ql_round + 1}: kompilacja —")
+
+        wheel_id = self.combo_ql_wheel.currentData() or "generic_1_8nm"
+        out_dir = self._ql_output_dir()
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ffbEngine", "qlDatabase"))
+        threading.Thread(
+            target=self._ql_compile_worker,
+            args=(wheel_id, out_dir, root),
+            daemon=True,
+        ).start()
+
+    def _ql_compile_worker(self, wheel_id: str, out_dir: str, root: str):
+        compiled = 0
+        errors = 0
+        try:
+            from ffbEngine.ql.compiler import QLBinaryCompiler, KNOWN_WHEEL_PROFILES
+            from ffbEngine.qlScripts.validator import QLValidator
+
+            wheel = KNOWN_WHEEL_PROFILES.get(wheel_id, KNOWN_WHEEL_PROFILES["generic_1_8nm"])
+            compiler = QLBinaryCompiler(target_wheel=wheel)
+            self._sig_ql_log.emit(f"Kierownica: {wheel.display_name} ({wheel.peak_torque_nm} Nm)")
+
+            scripts_dir = os.path.join(root, "scripts")
+            script_files = []
+            if os.path.isdir(scripts_dir):
+                script_files = sorted(
+                    os.path.join(scripts_dir, name)
+                    for name in os.listdir(scripts_dir)
+                    if name.endswith(".ql")
+                )
+            if not script_files:
+                errors += 1
+                self._sig_ql_log.emit("BŁĄD: brak skryptów .ql w qlDatabase/scripts.")
+            for path in script_files:
+                name = os.path.basename(path)
+                dest = os.path.join(out_dir, os.path.splitext(name)[0] + ".ffb")
+                try:
+                    compiler.compile_file(path, output_ffb_path=dest)
+                    compiled += 1
+                    self._sig_ql_log.emit(f"OK  {name} → {os.path.basename(dest)}")
+                except Exception as exc:
+                    errors += 1
+                    self._sig_ql_log.emit(f"BŁĄD  {name}: {exc}")
+
+            validator = QLValidator()
+            checked = 0
+            for folder in ("surfaces", "vehicles"):
+                folder_path = os.path.join(root, folder)
+                if not os.path.isdir(folder_path):
+                    continue
+                for name in sorted(os.listdir(folder_path)):
+                    if not name.endswith(".ql"):
+                        continue
+                    path = os.path.join(folder_path, name)
+                    result = validator.validate_file(path)
+                    checked += 1
+                    if not result.is_valid:
+                        errors += 1
+                        self._sig_ql_log.emit(result.summary())
+            self._sig_ql_log.emit(
+                f"Baza QL: sprawdzono {checked} plików nawierzchni i pojazdów, błędów: {errors}."
+            )
+            self._sig_ql_compile_finished.emit(errors == 0 and compiled > 0, compiled, errors)
+        except Exception as exc:
+            self._sig_ql_log.emit(f"BŁĄD kompilacji: {exc}")
+            self._sig_ql_compile_finished.emit(False, compiled, errors + 1)
+
+    def _ql_on_compile_finished(self, ok: bool, compiled: int, errors: int):
+        if not ok:
+            self._ql_busy = False
+            self.btn_ql_run.setEnabled(True)
+            self.btn_ql_again.setEnabled(True)
+            self.combo_ql_wheel.setEnabled(True)
+            self.ql_progress.setValue(0)
+            self.ql_progress.setFormat(f"Kompilacja nieudana ({errors} błędów)")
+            self._ql_set_status("● BŁĄD KOMPILACJI", True)
+            self.lbl_ql_now.setText("Popraw błędy i kliknij Kompiluj i graj albo Jeszcze raz.")
+            self.append_log(f"Kompilacja QL nieudana: {compiled} skryptów, {errors} błędów.")
+            return
+        self.ql_progress.setValue(32)
+        self.ql_progress.setFormat(f"Skompilowano {compiled} skryptów. Odtwarzanie scenariuszy…")
+        self._ql_set_status("● GRA", False)
+        self.append_log(f"Kompilacja QL OK ({compiled} skryptów). Start scenariuszy, runda {self._ql_round + 1}.")
+        self._ql_begin_play()
+
+    def _ql_resolve_surface(self, key: str) -> str:
+        terrains = self.physics_engine.terrain_registry.terrains
+        if key in terrains:
+            return key
+        for name in terrains:
+            if name.startswith(f"{key}_") or name.startswith(key):
+                return name
+        return "asphalt"
+
+    def _ql_begin_play(self):
+        if self.sim_timer.isActive():
+            self.stop_terrain_simulation()
+        self._ql_scene_index = 0
+        self._ql_scene_elapsed = 0.0
+        self._ql_play_t = 0.0
+        self._ql_apply_scene(0)
+        self.ql_play_timer.start()
+
+    def _ql_apply_scene(self, index: int):
+        scene = self._ql_batch[index]
+        surface = self._ql_resolve_surface(scene["terrain"])
+        self.physics_engine.set_terrain(surface)
+        self.lbl_ql_now.setText(f"Gram: {scene['title']}  ·  {scene['speed']} km/h")
+        self._ql_refresh_test_list(active=index)
+        self._ql_append_log(f"Scenariusz {index + 1}/3: {scene['title']}")
+
+    def _ql_play_tick(self):
+        if self._ql_scene_index >= len(self._ql_batch):
+            self._ql_finish_play()
+            return
+        scene = self._ql_batch[self._ql_scene_index]
+        dt = 0.05
+        self._ql_play_t += dt
+        self._ql_scene_elapsed += dt
+        wobble = math.sin(self._ql_play_t * 1.6)
+        steer = scene["steer"] * wobble
+        slip = scene["slip"] * (0.75 + 0.25 * abs(wobble))
+        telemetry = {
+            "speed": float(scene["speed"]),
+            "rpm": float(scene["rpm"]),
+            "slip": float(slip),
+            "mass": float(scene["mass"]),
+            "steer": float(steer),
+        }
+        force = self.physics_engine.apply_to_device(self.device_manager, telemetry, dt=dt)
+        pct = int(min(100, abs(force) / 32767.0 * 100))
+        self.ql_force_bar.setValue(pct)
+        self.ql_force_bar.setFormat(f"Siła FFB: {force:+d}")
+        done_scenes = self._ql_scene_index + min(1.0, self._ql_scene_elapsed / max(0.1, scene["seconds"]))
+        play_pct = 32 + int(68 * done_scenes / max(1, len(self._ql_batch)))
+        self.ql_progress.setValue(min(100, play_pct))
+        self.ql_progress.setFormat(f"{scene['title']}  ({int(self._ql_scene_elapsed)} / {scene['seconds']} s)")
+        if self._ql_scene_elapsed >= scene["seconds"]:
+            scene["_done"] = True
+            self._ql_scene_index += 1
+            self._ql_scene_elapsed = 0.0
+            if self._ql_scene_index < len(self._ql_batch):
+                self._ql_apply_scene(self._ql_scene_index)
+            else:
+                self._ql_finish_play()
+
+    def _ql_finish_play(self):
+        if self.ql_play_timer.isActive():
+            self.ql_play_timer.stop()
+        self.device_manager.stop_force()
+        self._ql_busy = False
+        self.btn_ql_run.setEnabled(True)
+        self.btn_ql_good.setEnabled(True)
+        self.btn_ql_again.setEnabled(True)
+        self.combo_ql_wheel.setEnabled(True)
+        self.ql_progress.setValue(100)
+        self.ql_progress.setFormat("Oceń odczucie")
+        self.ql_force_bar.setValue(0)
+        self.ql_force_bar.setFormat("Siła FFB: 0")
+        self._ql_refresh_test_list()
+        self._ql_set_status("● OCENA", True)
+        self.lbl_ql_now.setText("Jak odczucie? Dobrze — zostawiamy. Jeszcze raz — nowa trójka, rekompilacja i gra.")
+        self._ql_append_log("Koniec scenariuszy. Czekam na Dobrze albo Jeszcze raz.")
+
+    def _ql_accept(self):
+        self._ql_accepted = True
+        self.btn_ql_good.setEnabled(False)
+        self._ql_set_status("● DOBRZE", False)
+        self.lbl_ql_now.setText(f"Runda {self._ql_round + 1} zaakceptowana.")
+        self.ql_progress.setFormat("Zaakceptowano")
+        self._ql_append_log("Dobrze — ta kompilacja zostaje.")
+        self.append_log(f"Kompilacja QL: zaakceptowano rundę {self._ql_round + 1}.")
+
+    def _ql_reject_and_replay(self):
+        if self._ql_busy:
+            return
+        if self.ql_play_timer.isActive():
+            self.ql_play_timer.stop()
+            self.device_manager.stop_force()
+        self._ql_round += 1
+        self._ql_build_batch(self._ql_round)
+        self._ql_refresh_test_list()
+        self._ql_append_log("Nie zostawiamy tej rundy. Nowe testy, rekompilacja i gra.")
+        self._ql_start_compile()
+
     def init_tab_diagnostics(self):
         layout = QVBoxLayout(self.tab_diagnostics)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -2750,6 +3164,8 @@ class FFBMainWindow(QMainWindow):
     def closeEvent(self, event):
         self.telemetry_timer.stop()
         self.host_broadcast_timer.stop()
+        if self.ql_play_timer.isActive():
+            self.ql_play_timer.stop()
         self.stop_terrain_simulation()
         self.device_manager.close()
         self.fs_bridge.close()
