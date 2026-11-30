@@ -722,12 +722,11 @@ class FFBMainWindow(QMainWindow):
             mute_layout.setContentsMargins(14, 6, 14, 6)
             mute_layout.setSpacing(10)
 
-            # Wskaźnik auto-mute (zielony/czerwony)
-            self.lbl_mute_indicator = QLabel("🟢 Anty-pogłos: NIEAKTYWNY")
+            self.lbl_mute_indicator = QLabel("🟢 Anty-pogłos: AKTYWNY (brak duplikatów dźwięku)")
             self.lbl_mute_indicator.setObjectName("RadioConnLabel")
             mute_layout.addWidget(self.lbl_mute_indicator)
 
-            self.btn_radio_mute = QPushButton("🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)")
+            self.btn_radio_mute = QPushButton("🔇 Wycisz radio ręcznie")
             self.btn_radio_mute.setObjectName("PresetChip")
             self.btn_radio_mute.setCursor(Qt.PointingHandCursor)
             self.btn_radio_mute.setCheckable(True)
@@ -736,8 +735,8 @@ class FFBMainWindow(QMainWindow):
             mute_layout.addWidget(self.btn_radio_mute)
 
             lbl_mute_hint = QLabel(
-                "Auto: Discord/Signal aktywne → wycisza przeglądarkę. "
-                "Synchronizacja JS nadal działa — muzyka nie trafia do mikrofonu."
+                "Discord/Signal nie wycisza już muzyki. Anty-pogłos blokuje podwójne źródła audio "
+                "w odtwarzaczu (użyj słuchawek lub Echo Cancellation w Discordzie)."
             )
             lbl_mute_hint.setObjectName("MutedLabel")
             lbl_mute_hint.setWordWrap(True)
@@ -1317,29 +1316,22 @@ class FFBMainWindow(QMainWindow):
             slot.page.runJavaScript(self._build_yt_sync_js(target_sec, playing, max_drift_sec=0.5))
 
     def _radio_toggle_browser_mute(self):
-        """Wycisza / odkłącza audio przeglądarki YT Music (anty-pogłos Discord/Signal).
-
-        Gdy włączone:
-        - Przeglądarka YT Music gra cicho (Chromium audio muted)
-        - Synchronizacja pozycji i pauz NADAL działa (JS injection)
-        - Muzyka nie trafia do mikrofonu i nie powoduje pogłosu
-
-        Gdy wyłączone:
-        - Normalne odtwarzanie przez głośniki / słuchawki
-        """
+        """Ręczne wyciszenie / odciszenie audio przeglądarki YT Music."""
         self._radio_browser_muted = self.btn_radio_mute.isChecked()
-        label = "🔇 Przeglądarka wyciszona (anty-pogłos aktywny)" if self._radio_browser_muted \
-            else "🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)"
+        label = "🔇 Radio wyciszone ręcznie" if self._radio_browser_muted \
+            else "🔇 Wycisz radio ręcznie"
         self.btn_radio_mute.setText(label)
         self.btn_radio_mute.setObjectName("StopButton" if self._radio_browser_muted else "PresetChip")
         self._repolish(self.btn_radio_mute)
 
-        # Zastosuj na wszystkich otwartych slotach
-        for slot in self.radio_engine.slots:
-            if slot.page is not None:
-                slot.page.setAudioMuted(self._radio_browser_muted)
+        # Zastosuj na aktywnym slocie (pozostałe w tle zawsze wyciszone dla braku pogłosu)
+        active_page = self.radio_engine.slots[0].page if self.radio_engine.slots else None
+        all_pages = [s.page for s in self.radio_engine.slots if s.page is not None]
+        self.audio_manager.ensure_single_active_audio(
+            active_page, all_pages, muted=self._radio_browser_muted
+        )
 
-        state = "WYCISZONO przeglądarkę YT (anty-pogłos)" if self._radio_browser_muted \
+        state = "WYCISZONO przeglądarkę YT (ręcznie)" if self._radio_browser_muted \
             else "Dźwięk przeglądarki YT WŁĄCZONY"
         self.append_log(f"Radio: {state}")
 
@@ -1349,43 +1341,34 @@ class FFBMainWindow(QMainWindow):
         self.ad_guard.tick()
 
     def _radio_auto_mute_check(self):
-        """Co 3s sprawdza uruchomione aplikacje głosowe (Discord/Signal) i automatycznie wycisza przeglądarkę YT,
-        dzięki czemu muzyka nie trafia do mikrofonu i nie powoduje echa/pogłosu na kanale głosowym.
-        Synchronizacja JS nadal działa w tle w 100%.
+        """Pilnuje anty-pogłosu bez wyciszania muzyki użytkownika:
+        - NIE wycisza przeglądarki gdy działa Discord/Signal (muzyka gra normalnie),
+        - wycisza ewentualne nieaktywne sloty w tle i duplikaty <video>/<audio> w JS.
         """
-        if not hasattr(self, "audio_manager"):
+        if not hasattr(self, "audio_manager") or not hasattr(self, "radio_engine"):
             return
-        detected = self.audio_manager.detect_active_voice_apps()
-        if detected:
-            apps_str = ", ".join(detected)
-            if not self._radio_auto_mute_active:
-                self._radio_auto_mute_active = True
-                self.append_log(f"🎙️ Auto-Mute: Wykryto aplikację głosową ({apps_str}) — automatycznie wyciszono przeglądarkę YT (brak pogłosu).")
 
-            # Automatycznie wycisz dźwięk przeglądarki jeśli nie jest jeszcze wyciszona
-            if not self._radio_browser_muted:
-                self._radio_browser_muted = True
-                if hasattr(self, "btn_radio_mute"):
-                    self.btn_radio_mute.setChecked(True)
-                    self.btn_radio_mute.setText(f"🔇 Wyciszono automatycznie ({apps_str})")
-                    self.btn_radio_mute.setObjectName("StopButton")
-                    self._repolish(self.btn_radio_mute)
-                for slot in self.radio_engine.slots:
-                    if slot.page is not None:
-                        slot.page.setAudioMuted(True)
-        else:
-            if self._radio_auto_mute_active:
-                self._radio_auto_mute_active = False
-                self.append_log("🎙️ Auto-Mute: Aplikacje głosowe nieaktywne — przywrócono dźwięk przeglądarki.")
-                self._radio_browser_muted = False
-                if hasattr(self, "btn_radio_mute"):
-                    self.btn_radio_mute.setChecked(False)
-                    self.btn_radio_mute.setText("🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)")
-                    self.btn_radio_mute.setObjectName("PresetChip")
-                    self._repolish(self.btn_radio_mute)
-                for slot in self.radio_engine.slots:
-                    if slot.page is not None:
-                        slot.page.setAudioMuted(False)
+        active_slot = self.radio_engine.slots[0] if self.radio_engine.slots else None
+        active_page = active_slot.page if active_slot is not None else None
+        all_pages = [s.page for s in self.radio_engine.slots if s.page is not None]
+
+        # Zapobiegaj podwójnemu audio z nieaktywnych slotów w tle
+        self.audio_manager.ensure_single_active_audio(
+            active_page, all_pages, muted=self._radio_browser_muted
+        )
+
+        # Zapobiegaj dublowaniu elementów <video>/<audio> wewnątrz strony YT Music
+        if active_page is not None:
+            try:
+                active_page.runJavaScript(RadioJSInjector.build_anti_echo_js())
+            except Exception:
+                pass
+
+        if hasattr(self, "lbl_mute_indicator"):
+            if self._radio_browser_muted:
+                self.lbl_mute_indicator.setText("🔇 Radio: WYCISZONE RĘCZNIE")
+            else:
+                self.lbl_mute_indicator.setText("🟢 Anty-pogłos: AKTYWNY (dźwięk włączony)")
 
     def _radio_client_local_pause(self):
         """Lokalna pauza/wznowienie odtwarzacza po stronie klienta."""

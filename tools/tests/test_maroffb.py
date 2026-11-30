@@ -218,11 +218,12 @@ class TestMaroFfbV1(unittest.TestCase):
         from radioEngine.audio_manager import RadioAudioManager, VOICE_APP_PROCESSES
         am = RadioAudioManager()
         self.assertFalse(am.browser_muted)
+        self.assertFalse(am.auto_mute_enabled)
 
         mute_log = []
         am.set_mute_callback(lambda val: mute_log.append(val))
 
-        # Toggle mute
+        # Toggle mute manually
         res = am.toggle_browser_muted()
         self.assertTrue(res)
         self.assertTrue(am.browser_muted)
@@ -232,6 +233,18 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertFalse(res2)
         self.assertFalse(am.browser_muted)
         self.assertEqual(mute_log, [True, False])
+
+        # ensure_single_active_audio keeps active page unmuted and mutes background pages
+        class _FakePage:
+            def __init__(self):
+                self.muted = None
+            def setAudioMuted(self, val):
+                self.muted = val
+
+        p1, p2 = _FakePage(), _FakePage()
+        RadioAudioManager.ensure_single_active_audio(p1, [p1, p2], muted=False)
+        self.assertFalse(p1.muted)
+        self.assertTrue(p2.muted)
 
         # Voice apps detection method test (should execute without error)
         detected = RadioAudioManager.detect_active_voice_apps()
@@ -243,6 +256,8 @@ class TestMaroFfbV1(unittest.TestCase):
         from radioEngine.js_injector import RadioJSInjector
         sync_js = RadioJSInjector.build_sync_js(target_sec=45.2, playing=True, max_drift_sec=0.5)
         self.assertIn("45.200", sync_js)
+        anti_echo_js = RadioJSInjector.build_anti_echo_js()
+        self.assertIn("querySelectorAll('video, audio')", anti_echo_js)
         self.assertIn("0.500", sync_js)
         self.assertIn("v.play()", sync_js)
 

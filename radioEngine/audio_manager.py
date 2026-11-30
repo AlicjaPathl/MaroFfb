@@ -18,10 +18,11 @@ VOICE_APP_PROCESSES = [
 
 
 class RadioAudioManager:
-    """Manages audio routing, browser muting, and Discord/Signal echo prevention."""
+    """Manages audio routing, browser muting, and echo prevention without muting user's music."""
 
-    def __init__(self):
+    def __init__(self, auto_mute_enabled: bool = False):
         self.browser_muted: bool = False
+        self.auto_mute_enabled: bool = bool(auto_mute_enabled)
         self.auto_mute_detected: bool = False
         self._on_mute_changed: Optional[Callable[[bool], None]] = None
 
@@ -46,6 +47,22 @@ class RadioAudioManager:
         return self.browser_muted
 
     @staticmethod
+    def ensure_single_active_audio(active_page: Any, all_pages: Optional[List[Any]] = None, muted: bool = False):
+        """Ensures only the active slot plays audio so background slots never cause echo."""
+        if not all_pages:
+            return
+        for page in all_pages:
+            if page is None or not hasattr(page, "setAudioMuted"):
+                continue
+            try:
+                if page is active_page:
+                    page.setAudioMuted(bool(muted))
+                else:
+                    page.setAudioMuted(True)
+            except Exception:
+                pass
+
+    @staticmethod
     def detect_active_voice_apps() -> List[str]:
         """Detects whether Discord, Signal or other VoIP apps are currently running."""
         detected = []
@@ -54,7 +71,8 @@ class RadioAudioManager:
                 output = subprocess.check_output(
                     ["tasklist", "/FO", "CSV", "/NH"],
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    text=True,
+                    encoding="utf-8",
+                    errors="ignore",
                     timeout=2.0,
                 )
                 output_lower = output.lower()
@@ -63,7 +81,12 @@ class RadioAudioManager:
                         detected.append(app.capitalize())
             else:
                 # Linux / macOS
-                output = subprocess.check_output(["ps", "-A", "-o", "comm="], text=True, timeout=2.0).lower()
+                output = subprocess.check_output(
+                    ["ps", "-A", "-o", "comm="],
+                    encoding="utf-8",
+                    errors="ignore",
+                    timeout=2.0,
+                ).lower()
                 for app in VOICE_APP_PROCESSES:
                     if app in output:
                         detected.append(app.capitalize())

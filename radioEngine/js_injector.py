@@ -128,3 +128,22 @@ class RadioJSInjector:
             };
         })();
         """
+
+    @staticmethod
+    def build_anti_echo_js() -> str:
+        """Prevents duplicate/background <video> or <audio> elements from echoing."""
+        return """
+        (function() {
+            var media = document.querySelectorAll('video, audio');
+            if (!media || media.length <= 1) return;
+            var primary = document.querySelector('#movie_player video, video');
+            for (var i = 0; i < media.length; i++) {
+                if (media[i] !== primary) {
+                    try {
+                        media[i].muted = true;
+                        if (!media[i].paused) media[i].pause();
+                    } catch(e) {}
+                }
+            }
+        })();
+        """
