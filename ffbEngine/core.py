@@ -1,39 +1,55 @@
+"""Game-independent Force Feedback physics engine.
+
+Works with any game (FS22, FS25, ETS2, ATS, etc.) and any OS (Windows DirectInput8, Linux evdev).
+Modular architecture composed of:
+  - physics: kinematics, steering geometry, tire model
+  - effects: engine vibration, centering, damper, gear shift, slip, collision
+  - terrain: surface registry (asphalt, field, grass, gravel, mud)
+  - filters: low-pass smoothing, deadzone, soft-lock
+"""
+
 import math
 from typing import Dict, Any, Optional
+
 from .terrain import TerrainRegistry
+from .config import FFBConfig
+from .physics.kinematics import VehicleKinematics
+from .physics.tire_model import TireModel
+from .effects.engine import EngineVibrationEffect
+from .effects.damper import DamperEffect
+from .effects.centering import CenteringEffect
+from .effects.shift import GearShiftEffect
+from .effects.slip import WheelSlipEffect
+from .effects.collision import CollisionImpactEffect
+from .filters.low_pass import LowPassFilter
+from .filters.soft_lock import SoftLockFilter
 
 
 class FFBPhysicsEngine:
-    """
-    Game-independent Force Feedback physics engine.
-    Works with any game (FS22, FS25, ETS2, ATS, etc.) and any OS (Windows DirectInput8, Linux evdev).
+    """Game-independent Force Feedback physics synthesis engine."""
 
-    Computes force components:
-      - terrain: surface resistance and wheel slip
-      - engine: multi-harmonic diesel engine vibrations (RPM + load)
-      - centering: progressive self-centering based on speed, mass, and steering angle
-      - damper: viscous damping of wheel movement + static tire resistance at standstill
-      - shift: gear shift impulse kick
-    """
-
-    def __init__(self):
+    def __init__(self, config: Optional[FFBConfig] = None):
+        self.config = config or FFBConfig()
         self.terrain_registry = TerrainRegistry()
         self.active_terrain_key = "asphalt"
         self.sim_step = 0.0
 
-        # User scaling parameters (0.0 - 2.0)
-        self.overall_gain = 1.0
-        self.engine_vibration_gain = 1.0
-        self.centering_gain = 1.0
-        self.damper_gain = 1.0
+        # Subsystems
+        self.kinematics = VehicleKinematics()
+        self.tire_model = TireModel()
+        self.engine_effect = EngineVibrationEffect(gain=self.config.engine_vibration_gain)
+        self.damper_effect = DamperEffect(gain=self.config.damper_gain)
+        self.centering_effect = CenteringEffect(gain=self.config.centering_gain, deadzone=self.config.deadzone)
+        self.shift_effect = GearShiftEffect(gain=1.0)
+        self.slip_effect = WheelSlipEffect(gain=1.0)
+        self.collision_effect = CollisionImpactEffect(gain=1.0)
 
-        # Internal state between frames (for damping, acceleration, gear changes)
-        self._prev_speed = 0.0
-        self._prev_steer = 0.0
-        self._prev_gear = 0
-        self._shift_kick_timer = 0.0
-        self._shift_kick_sign = 1.0
-        self._smoothed_force = 0.0
+        self.low_pass = LowPassFilter(time_constant=0.035)
+        self.soft_lock = SoftLockFilter(
+            max_angle_deg=self.config.max_angle_deg,
+            enabled=self.config.soft_lock_enabled
+        )
+
         self._last_breakdown: Dict[str, int] = {
             "terrain": 0,
             "engine": 0,
@@ -43,29 +59,65 @@ class FFBPhysicsEngine:
             "total": 0,
         }
 
+    # Backward-compatible gain properties
+    @property
+    def overall_gain(self) -> float:
+        return self.config.overall_gain
+
+    @overall_gain.setter
+    def overall_gain(self, val: float):
+        self.config.overall_gain = float(val)
+
+    @property
+    def engine_vibration_gain(self) -> float:
+        return self.config.engine_vibration_gain
+
+    @engine_vibration_gain.setter
+    def engine_vibration_gain(self, val: float):
+        self.config.engine_vibration_gain = float(val)
+        self.engine_effect.gain = float(val)
+
+    @property
+    def centering_gain(self) -> float:
+        return self.config.centering_gain
+
+    @centering_gain.setter
+    def centering_gain(self, val: float):
+        self.config.centering_gain = float(val)
+        self.centering_effect.gain = float(val)
+
+    @property
+    def damper_gain(self) -> float:
+        return self.config.damper_gain
+
+    @damper_gain.setter
+    def damper_gain(self, val: float):
+        self.config.damper_gain = float(val)
+        self.damper_effect.gain = float(val)
+
     def set_terrain(self, terrain_key: str):
         if terrain_key in self.terrain_registry.terrains:
             self.active_terrain_key = terrain_key
 
     @property
     def active_terrain(self):
-        """Backward compatibility property - returns the active terrain object."""
+        """Backward compatibility property - returns active terrain object."""
         return self.terrain_registry.get(self.active_terrain_key)
 
     @property
     def terrains(self):
-        """Backward compatibility property - returns the terrain registry dict."""
+        """Backward compatibility property - returns terrain registry dict."""
         return self.terrain_registry.terrains
 
     def get_available_terrains(self) -> list:
         return list(self.terrain_registry.terrains.keys())
 
     def reset_state(self):
-        self._prev_speed = 0.0
-        self._prev_steer = 0.0
-        self._prev_gear = 0
-        self._shift_kick_timer = 0.0
-        self._smoothed_force = 0.0
+        self.kinematics.reset()
+        self.shift_effect.reset()
+        self.collision_effect.reset()
+        self.low_pass.reset()
+        self.sim_step = 0.0
 
     @staticmethod
     def normalize_telemetry(telemetry: Dict[str, Any]) -> Dict[str, Any]:
@@ -76,7 +128,6 @@ class FFBPhysicsEngine:
         slip = max(0.0, min(1.0, float(telemetry.get("slip", 0.0))))
         mass = max(0.5, min(45.0, float(telemetry.get("mass", 3.0))))
         raw_steer = float(telemetry.get("steer", 0.0))
-        # In FS22/FS25 rotatedTime can be slightly outside [-1, 1]; soft clamp via tanh
         steer = max(-1.0, min(1.0, math.tanh(raw_steer * 1.15) if abs(raw_steer) > 1.0 else raw_steer))
         gear = int(telemetry.get("gear", 0) or 0)
         return {
@@ -93,9 +144,7 @@ class FFBPhysicsEngine:
         return dict(self._last_breakdown)
 
     def compute(self, telemetry: dict, dt: float = 0.02) -> int:
-        """
-        Main method computing telemetry from any game into FFB force (-32767 .. 32767).
-        """
+        """Main calculation loop converting telemetry to FFB force (-32767 .. 32767)."""
         dt = max(0.004, min(0.1, float(dt)))
         norm = self.normalize_telemetry(telemetry)
         speed = norm["speed"]
@@ -105,74 +154,53 @@ class FFBPhysicsEngine:
         steer = norm["steer"]
         gear = norm["gear"]
 
-        # 1. Time step dependent on speed
+        # 1. Advance simulation time step scaled by vehicle speed
         speed_factor = max(0.15, min(4.0, speed / 28.0))
         self.sim_step += dt * 10.0 * speed_factor
 
-        # Motion derivatives (longitudinal acceleration and steering angular velocity)
-        accel = (speed - self._prev_speed) / dt
-        steer_vel = (steer - self._prev_steer) / dt
-        self._prev_speed = speed
-        self._prev_steer = steer
+        # 2. Kinematics (acceleration & steering angular velocity)
+        accel, steer_vel = self.kinematics.update(speed, steer, dt)
+        mass_norm, brake_load = VehicleKinematics.calculate_weight_transfer(mass, accel)
+        grip_factor = TireModel.calculate_grip_factor(slip)
 
-        # Detect gear change (mechanical drivetrain impulse)
-        if gear != self._prev_gear and gear > 0 and self._prev_gear > 0 and speed > 1.5:
-            self._shift_kick_timer = 0.14
-            self._shift_kick_sign = 1.0 if gear > self._prev_gear else -1.0
-        self._prev_gear = gear
+        # 3. Gear change detection
+        self.shift_effect.update_gear(gear, speed)
+        self.collision_effect.check_impact(accel)
 
-        # 2. Surface and wheel slip (active while driving)
+        # 4. Surface resistance & tire slip rumble
         terrain_force = 0.0
         if speed > 0.2:
             terrain_obj = self.terrain_registry.get(self.active_terrain_key)
             terrain_force = float(terrain_obj.calculate_force(self.sim_step, speed, slip, mass))
-            if slip > 0.18:
-                # Loss of traction on loose ground / mud
-                slip_jolt = math.sin(self.sim_step * 4.7) * ((slip - 0.18) * 6500.0)
-                terrain_force += slip_jolt
+            terrain_force += self.slip_effect.calculate(self.sim_step, slip)
 
-        # 3. Diesel engine vibrations (RPM + load on low gear)
-        engine_vibe = 0.0
-        if rpm > 420:
-            idle_scale = 0.35 if speed <= 0.2 else 0.55
-            gear_load = 1.25 if (0 < gear <= 4 and speed > 0.5) else 1.0
-            freq = rpm / 240.0
-            fundamental = math.sin(self.sim_step * freq)
-            harmonic = 0.30 * math.sin(self.sim_step * freq * 2.0)
-            engine_vibe = (fundamental + harmonic) * 420.0 * idle_scale * gear_load * self.engine_vibration_gain
+        # 5. Engine vibration
+        engine_vibe = self.engine_effect.calculate(self.sim_step, rpm, speed, gear)
 
-        # 4. Self-centering and axis loading (depends on speed, mass, braking)
-        # Dead zone in center (0.025) prevents jitter/wobble when driving straight
-        speed_norm = min(1.2, speed / 50.0)
-        mass_norm = min(1.8, max(0.7, math.sqrt(mass / 4.0)))
-        brake_load = max(0.75, min(1.35, 1.0 - (accel / 45.0)))
-        grip_factor = max(0.35, 1.0 - slip * 0.65)
-        if abs(steer) < 0.025:
-            effective_steer = 0.0
-        else:
-            effective_steer = math.copysign(abs(steer) - 0.025, steer)
-        centering = -effective_steer * speed_norm * 3200.0 * self.centering_gain * mass_norm * brake_load * grip_factor
+        # 6. Self-centering (aligning torque)
+        centering = self.centering_effect.calculate(
+            steer=steer,
+            speed=speed,
+            mass_norm=mass_norm,
+            brake_load=brake_load,
+            grip_factor=grip_factor,
+        )
 
-        # 5. Viscous damping (damper) and static tire resistance at standstill
-        static_scrub = 0.0
-        if speed < 2.0 and abs(steer_vel) > 0.02:
-            static_scrub = -math.copysign(min(2800.0, abs(steer_vel) * 1200.0 * mass_norm), steer_vel)
-        viscous_damper = -max(-5000.0, min(5000.0, steer_vel * (1100.0 + speed * 25.0) * mass_norm))
-        damper_force = (static_scrub + viscous_damper) * self.damper_gain
+        # 7. Damping and static tire scrub
+        damper_force = self.damper_effect.calculate(speed, steer_vel, mass_norm)
 
-        # 6. Gear shift impulse
-        shift_force = 0.0
-        if self._shift_kick_timer > 0.0:
-            self._shift_kick_timer = max(0.0, self._shift_kick_timer - dt)
-            env = self._shift_kick_timer / 0.14
-            shift_force = self._shift_kick_sign * 2200.0 * env
+        # 8. Shift kick impulse & collision
+        shift_force = self.shift_effect.calculate(dt) + self.collision_effect.calculate(dt)
 
-        # Sum and smoothing (low-pass filter preventing sharp jumps)
-        raw_total = (terrain_force + engine_vibe + centering + damper_force + shift_force) * self.overall_gain
-        alpha = min(1.0, dt / 0.035)
-        self._smoothed_force += alpha * (raw_total - self._smoothed_force)
+        # 9. Soft-lock barrier (if active)
+        soft_lock_force = self.soft_lock.calculate_barrier_force(steer)
 
-        clamped = max(-32767, min(32767, int(self._smoothed_force)))
+        # 10. Overall gain, low-pass filter and clamping
+        raw_total = (terrain_force + engine_vibe + centering + damper_force + shift_force + soft_lock_force) * self.overall_gain
+        smoothed = self.low_pass.apply(raw_total, dt)
+
+        clamped = max(-self.config.max_force, min(self.config.max_force, int(smoothed)))
+
         self._last_breakdown = {
             "terrain": int(terrain_force * self.overall_gain),
             "engine": int(engine_vibe * self.overall_gain),
@@ -184,10 +212,7 @@ class FFBPhysicsEngine:
         return clamped
 
     def apply_to_device(self, device_manager: Any, telemetry: dict, dt: float = 0.02) -> int:
-        """
-        Common execution path: computes telemetry and sends result to any
-        hardware device manager (Windows DirectInput8, Linux evdev, or wheel-specific).
-        """
+        """Sends synthesized force to hardware device manager."""
         force = self.compute(telemetry, dt=dt)
         if device_manager is not None and hasattr(device_manager, "send_constant_force"):
             device_manager.send_constant_force(force)

@@ -36,7 +36,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python build.py check
-          python -m unittest discover -s tests -v
+          python -m unittest discover -s tools/tests -v
           python ffbGui.py --version
 
       - name: Dependency vulnerability scan (pip-audit)
@@ -85,7 +85,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           if ($tag -match '^v(\d+\.\d+\.\d+)') {
             $ver = $Matches[1]
-            (Get-Content connectEngine/version.py) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content connectEngine/version.py
+            (Get-Content ffbOs/connect/version.py) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$ver`"" | Set-Content ffbOs/connect/version.py
           }
 
       - name: Install dependencies & PyInstaller
@@ -98,11 +98,11 @@ jobs:
           python build.py all
           pyinstaller --noconfirm --onefile --windowed --name MaroFFB_Studio_Windows `
             --add-data "build;build" `
-            --add-data "maroFfbCommon;maroFfbCommon" `
-            --add-data "ffbGame;ffbGame" `
+            --add-data "gameMods;gameMods" `
             --add-data "gui;gui" `
             --hidden-import ffbOs.windows `
-            --hidden-import ffbGame.fs.all.telemetry `
+            --hidden-import ffbOs.game.telemetry `
+            --hidden-import gui.app `
             ffbGui.py
 
       - name: Test Windows EXE (--version)
@@ -152,7 +152,7 @@ jobs:
         run: |
           if [[ "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
             VER="${BASH_REMATCH[1]}"
-            sed -i "s/APP_VERSION = \".*\"/APP_VERSION = \"${VER}\"/" connectEngine/version.py
+            sed -i "s/APP_VERSION = \".*\"/APP_VERSION = \"${VER}\"/" ffbOs/connect/version.py
           fi
 
       - name: Install system & Python dependencies
@@ -169,11 +169,11 @@ jobs:
           python build.py all
           pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
             --add-data "build:build" \
-            --add-data "maroFfbCommon:maroFfbCommon" \
-            --add-data "ffbGame:ffbGame" \
+            --add-data "gameMods:gameMods" \
             --add-data "gui:gui" \
             --hidden-import ffbOs.linux \
-            --hidden-import ffbGame.fs.all.telemetry \
+            --hidden-import ffbOs.game.telemetry \
+            --hidden-import gui.app \
             ffbGui.py
           ./dist/MaroFFB_Studio_Linux --version
 

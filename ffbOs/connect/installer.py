@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Optional, Callable
 
-from connectEngine.discovery import GameEntry
+from .discovery import GameEntry
 
 
 class InstallStatus(Enum):

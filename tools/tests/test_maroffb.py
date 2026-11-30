@@ -6,11 +6,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from build import build_mod, check_syntax, validate_mod
-from connectEngine.discovery import GameEntry, GamePlatform
-from connectEngine.installer import InstallStatus, ModInstaller
-from connectEngine.protocol import MaroProtocol, MusicCmdPacket, PROTOCOL_VERSION, TelemetryPacket
+from ffbOs.connect.discovery import GameEntry, GamePlatform
+from ffbOs.connect.installer import InstallStatus, ModInstaller
+from ffbOs.connect.protocol import MaroProtocol, MusicCmdPacket, PROTOCOL_VERSION, TelemetryPacket
 from ffbEngine.core import FFBPhysicsEngine
-from ffbGame.fs.all.telemetry import FSBridge
+from ffbOs.game.telemetry import FSBridge
 from radioEngine.engine import RadioEngine
 from radioEngine.sync import RadioPacket, RadioSyncState, PKT_RADIO_SYNC
 
@@ -95,7 +95,7 @@ class TestMaroFfbV1(unittest.TestCase):
             self.assertEqual(data["speed"], 18.0)
 
     def test_updater_version_and_asset_selection(self):
-        from connectEngine.auto_updater import compute_sha256, parse_sha256sums, parse_version, select_best_asset
+        from ffbOs.connect.auto_updater import compute_sha256, parse_sha256sums, parse_version, select_best_asset
 
         self.assertGreater(parse_version("v2.0.1"), parse_version("2.0.0"))
         self.assertGreater(parse_version("2.1.0"), parse_version("v2.0.9"))

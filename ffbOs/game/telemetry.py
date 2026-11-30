@@ -116,7 +116,7 @@ class FSBridge:
                 candidates.append((game, pfx_dir))
 
         try:
-            from connectEngine.discovery import GameDiscovery
+            from ffbOs.connect.discovery import GameDiscovery
             for entry in GameDiscovery().scan():
                 if entry.game_dir:
                     candidates.append((entry.game_id, entry.game_dir))
@@ -436,7 +436,7 @@ class FSBridge:
             return fs22_ok, fs25_ok
 
         try:
-            from connectEngine.discovery import GameDiscovery
+            from ffbOs.connect.discovery import GameDiscovery
             for entry in GameDiscovery().scan():
                 mod_path = os.path.join(entry.mods_dir, entry.mod_zip_name)
                 if entry.game_id == "FS22" and os.path.exists(mod_path):

@@ -26,20 +26,20 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 BUILD_DIR = ROOT_DIR / "build"
-COMMON_DIR = ROOT_DIR / "maroFfbCommon"
+COMMON_DIR = ROOT_DIR / "gameMods" / "common"
 
-# New structure ports
+# Clean modular structure ports
 PORTS = {
     "fs22": {
-        "port_dir": ROOT_DIR / "ffbGame" / "fs" / "22",
-        "common_dir": ROOT_DIR / "ffbGame" / "fs" / "all",
-        "mod_source": ROOT_DIR / "ffbGame" / "fs" / "22" / "mod_content",
+        "port_dir": ROOT_DIR / "gameMods" / "fs22",
+        "common_dir": ROOT_DIR / "gameMods" / "all",
+        "mod_source": ROOT_DIR / "gameMods" / "fs22" / "mod_content",
         "output": BUILD_DIR / "maroffb_fs22" / "FS22_maroFfb.zip",
     },
     "fs25": {
-        "port_dir": ROOT_DIR / "ffbGame" / "fs" / "25",
-        "common_dir": ROOT_DIR / "ffbGame" / "fs" / "all",
-        "mod_source": ROOT_DIR / "ffbGame" / "fs" / "25" / "mod_content",
+        "port_dir": ROOT_DIR / "gameMods" / "fs25",
+        "common_dir": ROOT_DIR / "gameMods" / "all",
+        "mod_source": ROOT_DIR / "gameMods" / "fs25" / "mod_content",
         "output": BUILD_DIR / "maroffb_fs25" / "FS25_maroFfb.zip",
     },
 }
@@ -177,7 +177,7 @@ def validate_mod(target: str) -> bool:
 
 def build_python_package() -> int:
     """Build the Python application package using PyInstaller."""
-    from connectEngine.version import APP_NAME, APP_VERSION
+    from ffbOs.connect.version import APP_NAME, APP_VERSION
 
     out_dir = BUILD_DIR / "release"
     if out_dir.exists():
@@ -199,12 +199,10 @@ def build_python_package() -> int:
     # Build data files to include
     data_dirs = [
         ("build", "build"),
-        ("maroFfbCommon", "maroFfbCommon"),
+        ("gameMods", "gameMods"),
         ("gui", "gui"),
         ("ffbEngine", "ffbEngine"),
         ("ffbOs", "ffbOs"),
-        ("ffbGame", "ffbGame"),
-        ("connectEngine", "connectEngine"),
         ("radioEngine", "radioEngine"),
     ]
 
@@ -217,21 +215,27 @@ def build_python_package() -> int:
     hidden_imports = [
         "--hidden-import", "ffbEngine.core",
         "--hidden-import", "ffbEngine.terrain",
+        "--hidden-import", "ffbEngine.config",
+        "--hidden-import", "ffbEngine.physics",
+        "--hidden-import", "ffbEngine.effects",
+        "--hidden-import", "ffbEngine.filters",
         "--hidden-import", "ffbOs.windows",
         "--hidden-import", "ffbOs.linux",
-        "--hidden-import", "ffbOs.wheel.cobra_gt987pro",
-        "--hidden-import", "ffbGame.fs.all.telemetry",
-        "--hidden-import", "ffbGame.fs.22",
-        "--hidden-import", "ffbGame.fs.25",
-        "--hidden-import", "connectEngine.auto_updater",
-        "--hidden-import", "connectEngine.discovery",
-        "--hidden-import", "connectEngine.installer",
-        "--hidden-import", "connectEngine.protocol",
-        "--hidden-import", "connectEngine.version",
+        "--hidden-import", "ffbOs.game.telemetry",
+        "--hidden-import", "ffbOs.connect.auto_updater",
+        "--hidden-import", "ffbOs.connect.discovery",
+        "--hidden-import", "ffbOs.connect.installer",
+        "--hidden-import", "ffbOs.connect.protocol",
+        "--hidden-import", "ffbOs.connect.version",
         "--hidden-import", "radioEngine.engine",
         "--hidden-import", "radioEngine.broadcaster",
         "--hidden-import", "radioEngine.sync",
         "--hidden-import", "radioEngine.ad_guard",
+        "--hidden-import", "radioEngine.audio_manager",
+        "--hidden-import", "radioEngine.js_injector",
+        "--hidden-import", "radioEngine.presets",
+        "--hidden-import", "radioEngine.models",
+        "--hidden-import", "gui.app",
     ]
 
     if sys_name == "Windows":
@@ -269,7 +273,7 @@ def build_python_package() -> int:
 
 def build_release() -> int:
     """Build all release artifacts."""
-    from connectEngine.version import APP_NAME, APP_VERSION
+    from ffbOs.connect.version import APP_NAME, APP_VERSION
 
     out_dir = BUILD_DIR / "release"
     if out_dir.exists():
@@ -380,8 +384,8 @@ def clean_build() -> None:
 
 def install_mods(target_game: str | None = None) -> int:
     """Build and install mod ZIPs to all discovered FS22 / FS25 installations."""
-    from connectEngine.discovery import GameDiscovery
-    from connectEngine.installer import InstallStatus, ModInstaller
+    from ffbOs.connect.discovery import GameDiscovery
+    from ffbOs.connect.installer import InstallStatus, ModInstaller
 
     targets = ["fs22", "fs25"] if target_game is None else [target_game]
     for tgt in targets:

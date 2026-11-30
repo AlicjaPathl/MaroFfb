@@ -24,11 +24,11 @@ jobs:
           python build.py all
           pyinstaller --noconfirm --onefile --windowed --name MaroFFB_Studio_Windows `
             --add-data "build;build" `
-            --add-data "maroFfbCommon;maroFfbCommon" `
-            --add-data "ffbGame;ffbGame" `
+            --add-data "gameMods;gameMods" `
             --add-data "gui;gui" `
             --hidden-import ffbOs.windows `
-            --hidden-import ffbGame.fs.all.telemetry `
+            --hidden-import ffbOs.game.telemetry `
+            --hidden-import gui.app `
             ffbGui.py
       - uses: actions/upload-artifact@v4
         with:
@@ -54,11 +54,11 @@ jobs:
           python build.py all
           pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
             --add-data "build:build" \
-            --add-data "maroFfbCommon:maroFfbCommon" \
-            --add-data "ffbGame:ffbGame" \
+            --add-data "gameMods:gameMods" \
             --add-data "gui:gui" \
             --hidden-import ffbOs.linux \
-            --hidden-import ffbGame.fs.all.telemetry \
+            --hidden-import ffbOs.game.telemetry \
+            --hidden-import gui.app \
             ffbGui.py
       - uses: actions/upload-artifact@v4
         with:

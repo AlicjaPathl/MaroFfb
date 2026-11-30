@@ -1,6 +1,23 @@
+"""MaroFFB OS & I/O Engine: hardware devices, game telemetry bridge, and networking.
+
+Submodules:
+  - game: FSBridge telemetry parser and command I/O for Farming Simulator
+  - connect: Discovery, installer, auto-updater, protocol, version
+  - windows: Windows DirectInput8 / vJoy / HID implementation
+  - linux: Linux evdev / ff-memless implementation
+  - wheel: Steering wheel hardware profiles and descriptors
+"""
+
+import sys
+import platform
 from abc import ABC, abstractmethod
 from typing import List, Tuple, Dict, Any, Optional
-import platform
+
+from .game.telemetry import FSBridge, FSTelemetryParser
+from .connect.discovery import GameDiscovery, GameEntry, GamePlatform
+from .connect.installer import ModInstaller, InstallStatus
+from .connect.protocol import MaroProtocol, TelemetryPacket, MusicCmdPacket, PROTOCOL_VERSION
+from .connect.version import APP_NAME, APP_VERSION, get_version_string
 
 
 class BaseDeviceManager(ABC):
@@ -63,7 +80,7 @@ class BaseDeviceManager(ABC):
 
 
 def get_device_manager() -> BaseDeviceManager:
-    """Factory function to get the appropriate device manager for the current OS."""
+    """Factory function creating the appropriate device manager for the current OS."""
     system = platform.system()
     if system == "Windows":
         from .windows import WindowsDeviceManager
@@ -73,33 +90,24 @@ def get_device_manager() -> BaseDeviceManager:
         return LinuxDeviceManager()
 
 
-# Wheel support
-from .wheel import (
-    WheelProfile,
-    WHEEL_PROFILES,
-    get_wheel_profile,
-    detect_wheel_from_device,
-    register_wheel_profile,
-)
-
-from .wheel.cobra_gt987pro import (
-    CobraGT987ProManager,
-    create_cobra_manager,
-    auto_detect_and_create,
-)
-
+get_default_device_manager = get_device_manager
 
 __all__ = [
     "BaseDeviceManager",
     "get_device_manager",
-    # Wheel support
-    "WheelProfile",
-    "WHEEL_PROFILES",
-    "get_wheel_profile",
-    "detect_wheel_from_device",
-    "register_wheel_profile",
-    # Cobra GT987Pro
-    "CobraGT987ProManager",
-    "create_cobra_manager",
-    "auto_detect_and_create",
+    "get_default_device_manager",
+    "FSBridge",
+    "FSTelemetryParser",
+    "GameDiscovery",
+    "GameEntry",
+    "GamePlatform",
+    "ModInstaller",
+    "InstallStatus",
+    "MaroProtocol",
+    "TelemetryPacket",
+    "MusicCmdPacket",
+    "PROTOCOL_VERSION",
+    "APP_NAME",
+    "APP_VERSION",
+    "get_version_string",
 ]

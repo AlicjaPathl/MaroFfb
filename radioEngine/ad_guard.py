@@ -202,3 +202,7 @@ class AdGuard:
 
         self._page.runJavaScript(_JS_CHECK_AD, _wrap)
 
+
+RadioAdGuard = AdGuard
+__all__ = ["AdGuard", "RadioAdGuard"]
+
