@@ -4,14 +4,16 @@ Works with any game (FS22, FS25, ETS2, ATS, etc.) and any OS (Windows DirectInpu
 Modular architecture composed of:
   - physics: kinematics, steering geometry, tire model
   - effects: engine vibration, centering, damper, gear shift, slip, collision
-  - terrain: surface registry (asphalt, field, grass, gravel, mud)
+  - terrain: surface registry (built-ins + 100 .ql surface profiles)
+  - ql: Quantum Layout system (100 surfaces & 100 vehicles database)
   - filters: low-pass smoothing, deadzone, soft-lock
+  - low_torque_booster: custom optimization for 1.6 - 1.8 Nm wheels
 """
 
 import math
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
-from .terrain import TerrainRegistry
+from .terrain.registry import TerrainRegistry
 from .config import FFBConfig
 from .physics.kinematics import VehicleKinematics
 from .physics.tire_model import TireModel
@@ -31,6 +33,7 @@ class FFBPhysicsEngine:
     def __init__(self, config: Optional[FFBConfig] = None):
         self.config = config or FFBConfig()
         self.terrain_registry = TerrainRegistry()
+        self.ql_manager = self.terrain_registry.ql_manager
         self.active_terrain_key = "asphalt"
         self.sim_step = 0.0
 
@@ -96,8 +99,39 @@ class FFBPhysicsEngine:
         self.damper_effect.gain = float(val)
 
     def set_terrain(self, terrain_key: str):
+        """Set active surface (supports built-ins and all 100 .ql surface IDs)."""
         if terrain_key in self.terrain_registry.terrains:
             self.active_terrain_key = terrain_key
+            self.config.active_ql_surface = terrain_key
+
+    def set_ql_surface(self, surface_id: str):
+        """Select one of the 100 .ql surfaces."""
+        self.set_terrain(surface_id)
+
+    def set_ql_vehicle(self, vehicle_id: str):
+        """Select one of the 100 .ql vehicles."""
+        if vehicle_id in self.ql_manager.vehicles:
+            self.config.active_ql_vehicle = vehicle_id
+            veh = self.ql_manager.get_vehicle(vehicle_id)
+            # Adapt lock angle if specified
+            if veh.steering_lock_deg > 0:
+                self.config.max_angle_deg = float(veh.steering_lock_deg)
+                self.soft_lock.max_angle_deg = float(veh.steering_lock_deg)
+
+    def set_vehicle_profile(self, vehicle_id: str):
+        """Alias for set_ql_vehicle."""
+        self.set_ql_vehicle(vehicle_id)
+
+    @property
+    def active_vehicle_profile(self):
+        """Returns the active QLVehicleModel instance."""
+        return self.ql_manager.get_vehicle(self.config.active_ql_vehicle)
+
+    def get_available_ql_surfaces(self) -> List[str]:
+        return self.ql_manager.list_surface_ids()
+
+    def get_available_ql_vehicles(self) -> List[str]:
+        return self.ql_manager.list_vehicle_ids()
 
     @property
     def active_terrain(self):
@@ -154,52 +188,70 @@ class FFBPhysicsEngine:
         steer = norm["steer"]
         gear = norm["gear"]
 
-        # 1. Advance simulation time step scaled by vehicle speed
+        # 1. Fetch active .ql vehicle profile
+        veh = self.ql_manager.get_vehicle(self.config.active_ql_vehicle)
+
+        # 2. Advance simulation time step scaled by vehicle speed
         speed_factor = max(0.15, min(4.0, speed / 28.0))
         self.sim_step += dt * 10.0 * speed_factor
 
-        # 2. Kinematics (acceleration & steering angular velocity)
+        # 3. Kinematics (acceleration & steering angular velocity)
         accel, steer_vel = self.kinematics.update(speed, steer, dt)
         mass_norm, brake_load = VehicleKinematics.calculate_weight_transfer(mass, accel)
         grip_factor = TireModel.calculate_grip_factor(slip)
 
-        # 3. Gear change detection
+        # 4. Gear change detection (scaled by vehicle gear shift intensity)
         self.shift_effect.update_gear(gear, speed)
         self.collision_effect.check_impact(accel)
 
-        # 4. Surface resistance & tire slip rumble
+        # 5. Surface resistance & tire slip rumble (.ql surface model)
         terrain_force = 0.0
         if speed > 0.2:
             terrain_obj = self.terrain_registry.get(self.active_terrain_key)
             terrain_force = float(terrain_obj.calculate_force(self.sim_step, speed, slip, mass))
             terrain_force += self.slip_effect.calculate(self.sim_step, slip)
 
-        # 5. Engine vibration
-        engine_vibe = self.engine_effect.calculate(self.sim_step, rpm, speed, gear)
+        # 6. Engine vibration (scaled by vehicle cylinder harmonics & vibration scale)
+        engine_vibe = self.engine_effect.calculate(self.sim_step, rpm, speed, gear) * veh.engine_vibration_scale
 
-        # 6. Self-centering (aligning torque)
+        # 7. Self-centering (aligning torque SAT scaled by power steering boost)
+        # Low power steering boost (e.g. C-330) makes wheel heavier, high assist makes it lighter
+        assist_factor = max(0.65, 1.45 - (veh.power_steering_boost * 0.45))
         centering = self.centering_effect.calculate(
             steer=steer,
             speed=speed,
             mass_norm=mass_norm,
             brake_load=brake_load,
             grip_factor=grip_factor,
-        )
+        ) * assist_factor
 
-        # 7. Damping and static tire scrub
+        # 8. Damping and static tire scrub
         damper_force = self.damper_effect.calculate(speed, steer_vel, mass_norm)
 
-        # 8. Shift kick impulse & collision
-        shift_force = self.shift_effect.calculate(dt) + self.collision_effect.calculate(dt)
+        # 9. Shift kick impulse & collision
+        shift_force = (self.shift_effect.calculate(dt) * veh.gear_shift_kick_intensity) + self.collision_effect.calculate(dt)
 
-        # 9. Soft-lock barrier (if active)
+        # 10. Soft-lock barrier (if active)
         soft_lock_force = self.soft_lock.calculate_barrier_force(steer)
 
-        # 10. Overall gain, low-pass filter and clamping
+        # 11. Overall gain and low-pass filter
         raw_total = (terrain_force + engine_vibe + centering + damper_force + shift_force + soft_lock_force) * self.overall_gain
         smoothed = self.low_pass.apply(raw_total, dt)
 
-        clamped = max(-self.config.max_force, min(self.config.max_force, int(smoothed)))
+        # 12. Low-Torque Booster for 1.6 - 1.8 Nm steering wheels
+        # Elevates subtle road texture, bumps, and resistance while keeping straight-line highway stability
+        if self.config.low_torque_boost_enabled and abs(smoothed) > 350.0:
+            sign = 1.0 if smoothed >= 0 else -1.0
+            excess = abs(smoothed) - 350.0
+            norm_val = min(1.0, excess / (self.config.max_force - 350.0))
+            # Power curve (gamma 0.72) brings up medium forces by ~40% so sensations are punchy and mega perceptible
+            lifted = (norm_val ** 0.72) * (self.config.max_force - 350.0)
+            boosted = (350.0 + lifted) * sign * self.config.low_torque_boost_factor
+            final_force = boosted
+        else:
+            final_force = smoothed
+
+        clamped = max(-self.config.max_force, min(self.config.max_force, int(final_force)))
 
         self._last_breakdown = {
             "terrain": int(terrain_force * self.overall_gain),

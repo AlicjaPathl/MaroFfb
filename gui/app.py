@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QMessageBox,
     QInputDialog,
+    QCheckBox,
 )
 
 try:
@@ -163,6 +164,7 @@ class FFBMainWindow(QMainWindow):
         self.auto_mute_timer.timeout.connect(self._radio_auto_mute_check)
 
         self.init_ui()
+        self._populate_ql_selectors()
         self.load_stylesheet()
         self._load_user_profile()
         self.refresh_devices()
@@ -456,17 +458,21 @@ class FFBMainWindow(QMainWindow):
         self.lbl_fs_centering_badge.setAlignment(Qt.AlignCenter)
         qf_layout.addWidget(self.lbl_fs_centering_badge)
 
-        lbl_fs_terr = QLabel("Nawierzchnia:")
+        lbl_fs_terr = QLabel("Nawierzchnia (.ql):")
         lbl_fs_terr.setObjectName("MutedLabel")
         qf_layout.addWidget(lbl_fs_terr)
 
         self.combo_fs_terrain = QComboBox()
-        self.combo_fs_terrain.addItem("Asfalt / Autostrada", "asphalt")
-        self.combo_fs_terrain.addItem("Trawa / Łąka", "grass")
-        self.combo_fs_terrain.addItem("Szuter / Żwir", "gravel")
-        self.combo_fs_terrain.addItem("Zaorane pole", "field")
         self.combo_fs_terrain.currentIndexChanged.connect(self._on_fs_terrain_changed)
         qf_layout.addWidget(self.combo_fs_terrain)
+
+        lbl_fs_veh = QLabel("Pojazd (.ql):")
+        lbl_fs_veh.setObjectName("MutedLabel")
+        qf_layout.addWidget(lbl_fs_veh)
+
+        self.combo_fs_vehicle = QComboBox()
+        self.combo_fs_vehicle.currentIndexChanged.connect(self._on_vehicle_changed)
+        qf_layout.addWidget(self.combo_fs_vehicle)
 
         c_layout.addWidget(quick_ffb_card)
 
@@ -1706,16 +1712,17 @@ class FFBMainWindow(QMainWindow):
         grid = QGridLayout()
         grid.setSpacing(12)
 
-        grid.addWidget(QLabel("Moduł nawierzchni:"), 0, 0)
+        grid.addWidget(QLabel("Moduł nawierzchni (.ql):"), 0, 0)
         self.combo_terrain_module = QComboBox()
-        self.combo_terrain_module.addItem("Gładki asfalt (asphalt.py)", "asphalt")
-        self.combo_terrain_module.addItem("Trawa / Łąka (grass.py)", "grass")
-        self.combo_terrain_module.addItem("Szuter / Żwir (gravel.py)", "gravel")
-        self.combo_terrain_module.addItem("Zaorane pole (field.py)", "field")
         self.combo_terrain_module.currentIndexChanged.connect(self.on_terrain_module_changed)
         grid.addWidget(self.combo_terrain_module, 0, 1)
 
-        grid.addWidget(QLabel("Prędkość testowa:"), 1, 0)
+        grid.addWidget(QLabel("Profil pojazdu (.ql):"), 1, 0)
+        self.combo_vehicle_module = QComboBox()
+        self.combo_vehicle_module.currentIndexChanged.connect(self._on_vehicle_changed)
+        grid.addWidget(self.combo_vehicle_module, 1, 1)
+
+        grid.addWidget(QLabel("Prędkość testowa:"), 2, 0)
         speed_row = QHBoxLayout()
         self.slider_speed = QSlider(Qt.Horizontal)
         self.slider_speed.setRange(0, 160)
@@ -1728,7 +1735,7 @@ class FFBMainWindow(QMainWindow):
         self.lbl_speed_val.setFixedWidth(86)
         self.lbl_speed_val.setAlignment(Qt.AlignCenter)
         speed_row.addWidget(self.lbl_speed_val)
-        grid.addLayout(speed_row, 1, 1)
+        grid.addLayout(speed_row, 2, 1)
 
         right_layout.addLayout(grid)
 
@@ -1792,7 +1799,9 @@ class FFBMainWindow(QMainWindow):
     def on_terrain_module_changed(self):
         key = self.combo_terrain_module.currentData()
         self.physics_engine.set_terrain(key)
-        self.val_hud_class.setText(self.physics_engine.active_terrain.__class__.__name__)
+        at = self.physics_engine.active_terrain
+        hud_txt = getattr(getattr(at, "ql_model", None), "name", at.__class__.__name__)
+        self.val_hud_class.setText(str(hud_txt))
         if hasattr(self, "combo_fs_terrain"):
             self.combo_fs_terrain.blockSignals(True)
             for idx in range(self.combo_fs_terrain.count()):
@@ -1804,8 +1813,10 @@ class FFBMainWindow(QMainWindow):
     def _on_fs_terrain_changed(self):
         key = self.combo_fs_terrain.currentData()
         self.physics_engine.set_terrain(key)
+        at = self.physics_engine.active_terrain
+        hud_txt = getattr(getattr(at, "ql_model", None), "name", at.__class__.__name__)
         if hasattr(self, "val_hud_class"):
-            self.val_hud_class.setText(self.physics_engine.active_terrain.__class__.__name__)
+            self.val_hud_class.setText(str(hud_txt))
         if hasattr(self, "combo_terrain_module"):
             self.combo_terrain_module.blockSignals(True)
             for idx in range(self.combo_terrain_module.count()):
@@ -2053,6 +2064,24 @@ class FFBMainWindow(QMainWindow):
         grid.addWidget(self.slider_damper, 4, 1)
         grid.addWidget(self.lbl_damper_badge, 4, 2)
 
+        # Wzmocnienie dla kierownic 1.6–1.8 Nm (Mega Odczucia)
+        self.chk_low_torque_boost = QCheckBox("Wzmocnienie dla kierownic 1.6–1.8 Nm (Mega Odczucia)")
+        self.chk_low_torque_boost.setChecked(self.physics_engine.config.low_torque_boost_enabled)
+        self.chk_low_torque_boost.toggled.connect(self._on_low_torque_boost_toggled)
+        grid.addWidget(self.chk_low_torque_boost, 5, 0, 1, 3)
+
+        grid.addWidget(QLabel("Mnożnik niskiego momentu (Booster):"), 6, 0)
+        self.slider_low_torque_boost = QSlider(Qt.Horizontal)
+        self.slider_low_torque_boost.setRange(100, 250)
+        self.slider_low_torque_boost.setValue(int(self.physics_engine.config.low_torque_boost_factor * 100))
+        self.lbl_low_torque_boost_badge = QLabel(f"{self.physics_engine.config.low_torque_boost_factor:.2f}x")
+        self.lbl_low_torque_boost_badge.setObjectName("ValueBadge")
+        self.lbl_low_torque_boost_badge.setFixedWidth(78)
+        self.lbl_low_torque_boost_badge.setAlignment(Qt.AlignCenter)
+        self.slider_low_torque_boost.valueChanged.connect(self._on_low_torque_boost_factor_changed)
+        grid.addWidget(self.slider_low_torque_boost, 6, 1)
+        grid.addWidget(self.lbl_low_torque_boost_badge, 6, 2)
+
         c_layout.addLayout(grid)
 
         action_row = QHBoxLayout()
@@ -2103,6 +2132,77 @@ class FFBMainWindow(QMainWindow):
         self.physics_engine.damper_gain = value / 100.0
         self.lbl_damper_badge.setText(f"{value} %")
 
+    def _on_low_torque_boost_toggled(self, checked: bool):
+        self.physics_engine.config.low_torque_boost_enabled = bool(checked)
+        self.append_log(f"Wzmocnienie dla kierownic 1.6–1.8 Nm: {'WŁĄCZONE' if checked else 'WYŁĄCZONE'}.")
+
+    def _on_low_torque_boost_factor_changed(self, value: int):
+        factor = round(value / 100.0, 2)
+        self.physics_engine.config.low_torque_boost_factor = factor
+        self.lbl_low_torque_boost_badge.setText(f"{factor:.2f}x")
+
+    def _on_vehicle_changed(self):
+        sender = self.sender()
+        if sender is not None:
+            v_id = sender.currentData()
+        elif hasattr(self, "combo_fs_vehicle"):
+            v_id = self.combo_fs_vehicle.currentData()
+        else:
+            v_id = None
+
+        if not v_id:
+            return
+
+        self.physics_engine.set_vehicle_profile(v_id)
+        other = getattr(self, "combo_vehicle_module", None) if sender == getattr(self, "combo_fs_vehicle", None) else getattr(self, "combo_fs_vehicle", None)
+        if other is not None:
+            other.blockSignals(True)
+            for idx in range(other.count()):
+                if other.itemData(idx) == v_id:
+                    other.setCurrentIndex(idx)
+                    break
+            other.blockSignals(False)
+
+        veh = self.physics_engine.active_vehicle_profile
+        name = veh.name if veh else v_id
+        self.append_log(f"Zmieniono profil pojazdu FFB (.ql) na: {name}.")
+
+    def _populate_ql_selectors(self):
+        # 100 Surfaces
+        surfaces = []
+        if hasattr(self.physics_engine, "ql_manager") and self.physics_engine.ql_manager.surfaces:
+            for s_id, s_mod in sorted(self.physics_engine.ql_manager.surfaces.items(), key=lambda x: (x[1].category, x[1].name)):
+                surfaces.append((f"[{s_mod.category.upper()}] {s_mod.name}", s_id))
+        else:
+            surfaces = [
+                ("Asfalt / Autostrada", "asphalt"),
+                ("Trawa / Łąka", "grass"),
+                ("Szuter / Żwir", "gravel"),
+                ("Zaorane pole", "field"),
+            ]
+
+        for combo in (getattr(self, "combo_fs_terrain", None), getattr(self, "combo_terrain_module", None)):
+            if combo is not None:
+                combo.blockSignals(True)
+                combo.clear()
+                for label, sid in surfaces:
+                    combo.addItem(label, sid)
+                combo.blockSignals(False)
+
+        # 100 Vehicles
+        vehicles = []
+        if hasattr(self.physics_engine, "ql_manager") and self.physics_engine.ql_manager.vehicles:
+            for v_id, v_mod in sorted(self.physics_engine.ql_manager.vehicles.items(), key=lambda x: (x[1].category, x[1].name)):
+                vehicles.append((f"[{v_mod.category.upper()}] {v_mod.name}", v_id))
+
+        for combo in (getattr(self, "combo_fs_vehicle", None), getattr(self, "combo_vehicle_module", None)):
+            if combo is not None:
+                combo.blockSignals(True)
+                combo.clear()
+                for label, vid in vehicles:
+                    combo.addItem(label, vid)
+                combo.blockSignals(False)
+
     def _apply_profile_preset(self, name: str, gain: int, vibe: int, centering: int, damper: int = 100):
         self.slider_gain.setValue(gain)
         self.slider_vibe.setValue(vibe)
@@ -2132,6 +2232,8 @@ class FFBMainWindow(QMainWindow):
             "centering": self.slider_centering.value(),
             "damper": self.slider_damper.value(),
             "channel": self.current_channel,
+            "low_torque_boost": self.chk_low_torque_boost.isChecked() if hasattr(self, "chk_low_torque_boost") else True,
+            "low_torque_factor": self.slider_low_torque_boost.value() if hasattr(self, "slider_low_torque_boost") else 145,
         }
         try:
             with open(self._get_profile_path(), "w", encoding="utf-8") as f:
@@ -2163,6 +2265,10 @@ class FFBMainWindow(QMainWindow):
             if "channel" in data and hasattr(self, "input_channel"):
                 self.current_channel = str(data["channel"])
                 self.input_channel.setText(self.current_channel)
+            if "low_torque_boost" in data and hasattr(self, "chk_low_torque_boost"):
+                self.chk_low_torque_boost.setChecked(bool(data["low_torque_boost"]))
+            if "low_torque_factor" in data and hasattr(self, "slider_low_torque_boost"):
+                self.slider_low_torque_boost.setValue(int(data["low_torque_factor"]))
             self.lbl_profile_status.setText("✓ Wczytano zapisany profil.")
         except Exception:
             pass

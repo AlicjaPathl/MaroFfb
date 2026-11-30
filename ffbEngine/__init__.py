@@ -30,10 +30,15 @@ from .effects import (
     WheelSlipEffect,
     CollisionImpactEffect,
 )
+from .ql import QLSurfaceModel, QLVehicleModel, QLParser, QLManager
 
 __all__ = [
     "FFBPhysicsEngine",
     "FFBConfig",
+    "QLSurfaceModel",
+    "QLVehicleModel",
+    "QLParser",
+    "QLManager",
     "BaseTerrain",
     "AsphaltTerrain",
     "GrassTerrain",

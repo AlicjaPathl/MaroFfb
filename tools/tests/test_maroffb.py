@@ -334,5 +334,53 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertIsInstance(devs, list)
 
 
+    def test_ql_manager_and_100_surfaces_100_vehicles(self):
+        from ffbEngine.ql import QLManager
+        ql_mgr = QLManager()
+        self.assertEqual(len(ql_mgr.surfaces), 100, f"Oczekiwano 100 nawierzchni .ql, znaleziono {len(ql_mgr.surfaces)}")
+        self.assertEqual(len(ql_mgr.vehicles), 100, f"Oczekiwano 100 pojazdów .ql, znaleziono {len(ql_mgr.vehicles)}")
+
+        # Sprawdzenie przykładowych powierzchni
+        surf_gravel = ql_mgr.get_surface("gravel_loose_drift")
+        self.assertIsNotNone(surf_gravel)
+        self.assertEqual(surf_gravel.category, "gravel")
+        self.assertGreater(surf_gravel.low_torque_boost, 1.0)
+
+        surf_ice = ql_mgr.get_surface("ice_black_glaze")
+        self.assertIsNotNone(surf_ice)
+        self.assertEqual(surf_ice.category, "snow")
+
+        # Sprawdzenie przykładowych pojazdów
+        veh_fendt = ql_mgr.get_vehicle("fendt_1050_vario")
+        self.assertIsNotNone(veh_fendt)
+        self.assertEqual(veh_fendt.category, "tractor_monster")
+        self.assertGreater(veh_fendt.mass_tonnes, 10.0)
+
+        veh_ursus = ql_mgr.get_vehicle("ursus_c330")
+        self.assertIsNotNone(veh_ursus)
+        self.assertEqual(veh_ursus.category, "tractor_small")
+
+    def test_ql_integration_and_low_torque_booster(self):
+        from ffbEngine.core import FFBPhysicsEngine
+        eng = FFBPhysicsEngine()
+        self.assertGreaterEqual(len(eng.get_available_ql_surfaces()), 100)
+        self.assertGreaterEqual(len(eng.get_available_ql_vehicles()), 100)
+
+        # Ustawienie profilu pojazdu i nawierzchni .ql
+        eng.set_vehicle_profile("fendt_1050_vario")
+        self.assertEqual(eng.active_vehicle_profile.id, "fendt_1050_vario")
+        eng.set_terrain("gravel_loose_drift")
+
+        # Test telemetrii na prostej (steer = 0.0)
+        t_straight = {"speed": 40.0, "rpm": 1800.0, "slip": 0.0, "steer": 0.0}
+        f_straight = eng.compute(t_straight, dt=0.02)
+        self.assertLess(abs(f_straight), 800.0, "Na prostej siła powinna być niska (< 800) dla stabilności")
+
+        # Test telemetrii w zakręcie pod obciążeniem
+        t_turn = {"speed": 25.0, "rpm": 2100.0, "slip": 0.25, "steer": 0.5}
+        f_turn = eng.compute(t_turn, dt=0.02)
+        self.assertGreater(abs(f_turn), 1500.0, "Dla 1.6-1.8 Nm booster powinien wygenerować mocną siłę oporu w zakręcie")
+
+
 if __name__ == "__main__":
     unittest.main()
