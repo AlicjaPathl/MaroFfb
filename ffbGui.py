@@ -1312,8 +1312,8 @@ class FFBMainWindow(QMainWindow):
                 if music_channel:
                     self.lbl_client_channel.setText(f"Kanał: {music_channel} MHz")
 
-                # Synchronizuj przez widoczną przeglądarkę klienta (Python steruje YT)
-                if music_url.startswith("http") and WEBENGINE_AVAILABLE:
+                # Natychmiastowa zmiana utworu z telemetrii (ciągła synchronizacja pozycji co 1s w _radio_poll_state)
+                if music_url.startswith("http") and music_url != self.last_synced_url and WEBENGINE_AVAILABLE:
                     self._radio_client_sync_playback(music_url, music_pos * 1000.0, music_playing)
         else:
             if self._last_conn_state != (False, None):
