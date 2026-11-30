@@ -49,17 +49,18 @@ except ImportError:
     QWebEngineSettings = None  # type: ignore
     WEBENGINE_AVAILABLE = False
 
-from osEngine import get_device_manager, FSBridge
-from ffbEngine.engine import FFBPhysicsEngine
+from ffbOs import get_device_manager
+from ffbEngine import FFBPhysicsEngine
+from ffbGame.fs import FSBridge
 from radioEngine.engine import RadioEngine
 from radioEngine.broadcaster import RadioBroadcaster
-from radioEngine.sync import RadioSyncState
+from radioEngine.sync import RadioSyncState, RadioUDPServer
 from radioEngine.ad_guard import AdGuard
 from connectEngine.discovery import GameDiscovery, GameEntry, GamePlatform
 from connectEngine.installer import ModInstaller, InstallStatus
 from connectEngine.protocol import MaroProtocol
-from connectEngine.version import APP_VERSION, get_version_string
-from connectEngine.updater import GitHubUpdater, UpdateInfo
+from connectEngine.version import APP_NAME, APP_VERSION, get_version_string
+from connectEngine.auto_updater import GitHubUpdater, UpdateInfo, install_first_run, is_installed, is_running_from_install_dir
 
 
 class FFBMainWindow(QMainWindow):
@@ -80,7 +81,13 @@ class FFBMainWindow(QMainWindow):
 
         # MaroRadio — synchronizacja P2P przez FS22 Lua
         self.radio_sync_state = RadioSyncState()
-        self.ad_guard = AdGuard(udp_server=None, state=self.radio_sync_state)  # page ustawi się po init_ui
+        self.radio_udp = RadioUDPServer(state=self.radio_sync_state, port=49801)
+        self.radio_udp.on("radio_sync", self._on_udp_radio_sync)
+        self.radio_udp.on("ad_pause", self._on_udp_ad_pause)
+        self.radio_udp.on("ad_resume", self._on_udp_ad_resume)
+        self.radio_udp.on("ping_ack", self._on_udp_ping_ack)
+        self.radio_udp.start()
+        self.ad_guard = AdGuard(udp_server=self.radio_udp, state=self.radio_sync_state)
         # Banner reklamowy — widoczny/ukryty przez GUI
         self._ad_banner_visible = False
 
@@ -88,13 +95,17 @@ class FFBMainWindow(QMainWindow):
         self.game_discovery = GameDiscovery()
         self.mod_installer = ModInstaller()
         self.maro_protocol = MaroProtocol()
-        self.updater = GitHubUpdater(current_version=APP_VERSION)
+        self.updater = GitHubUpdater(current_version=APP_VERSION, auto_update=True)
         self._pending_update: UpdateInfo | None = None
         self._discovered_games: list = []   # List[GameEntry]
 
         self._sig_update_checked.connect(self._on_update_checked_ui)
         self._sig_update_progress.connect(self._on_update_progress_ui)
         self._sig_update_finished.connect(self._on_update_finished_ui)
+
+        # First-run install: jeśli nie jesteśmy zainstalowani w stałej lokalizacji, proponuj instalację
+        if getattr(sys, "frozen", False) and not is_installed() and not is_running_from_install_dir():
+            QTimer.singleShot(1000, self._prompt_first_run_install)
 
         self.autoffb_enabled = True
         self.manual_sim_speed = 30.0
@@ -138,7 +149,7 @@ class FFBMainWindow(QMainWindow):
         self.refresh_devices()
         self._scan_games()
         self.update_bottom_status_bar(False)
-        self.append_log("Aplikacja MaroFFB Studio v1.1.0 uruchomiona (FS22 & FS25).")
+        self.append_log(f"Aplikacja {APP_NAME} v{APP_VERSION} uruchomiona (FS22 & FS25).")
 
         self.telemetry_timer.start()
         self.host_broadcast_timer.start()
@@ -558,7 +569,6 @@ class FFBMainWindow(QMainWindow):
                 f'<span style="color:{color};font-weight:bold;">{badge}</span> '
                 f'<b>{sender}:</b> {text}'
             )
-        layout.addStretch()
 
     def init_tab_radio(self):
         """Zakładka RADIO — hostuj kanał (pobieraj muzykę z YT i wysyłaj do FS) lub słuchaj."""
@@ -780,105 +790,6 @@ class FFBMainWindow(QMainWindow):
 
         layout.addWidget(card)
 
-    def init_tab_chat(self):
-        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
-        layout = QVBoxLayout(self.tab_chat)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(12)
-
-        top_card = QFrame()
-        top_card.setObjectName("Card")
-        t_layout = QHBoxLayout(top_card)
-        t_layout.setContentsMargins(16, 10, 16, 10)
-        t_layout.setSpacing(10)
-
-        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
-        lbl_title.setObjectName("SectionHeader")
-        t_layout.addWidget(lbl_title)
-        t_layout.addStretch()
-
-        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
-        self.lbl_chat_identity.setObjectName("ValueBadge")
-        t_layout.addWidget(self.lbl_chat_identity)
-        layout.addWidget(top_card)
-
-        scope_row = QHBoxLayout()
-        scope_row.setSpacing(10)
-
-        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
-        self.btn_chat_group.setObjectName("PrimaryButton")
-        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
-        scope_row.addWidget(self.btn_chat_group)
-
-        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
-        self.btn_chat_farm.setObjectName("PresetChip")
-        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
-        scope_row.addWidget(self.btn_chat_farm)
-
-        scope_row.addStretch()
-        layout.addLayout(scope_row)
-
-        self.chat_view = QTextEdit()
-        self.chat_view.setReadOnly(True)
-        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
-        layout.addWidget(self.chat_view, stretch=1)
-
-        input_row = QHBoxLayout()
-        input_row.setSpacing(10)
-
-        self.input_chat_msg = QLineEdit()
-        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
-        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
-        input_row.addWidget(self.input_chat_msg, stretch=1)
-
-        btn_send = QPushButton("Wyślij")
-        btn_send.setObjectName("PrimaryButton")
-        btn_send.setCursor(Qt.PointingHandCursor)
-        btn_send.clicked.connect(self._send_chat_message)
-        input_row.addWidget(btn_send)
-
-        layout.addLayout(input_row)
-
-    def _set_chat_scope(self, scope: str):
-        self._chat_scope = scope
-        if scope == "group":
-            self.btn_chat_group.setObjectName("PrimaryButton")
-            self.btn_chat_farm.setObjectName("PresetChip")
-        else:
-            self.btn_chat_group.setObjectName("PresetChip")
-            self.btn_chat_farm.setObjectName("PrimaryButton")
-        self._repolish(self.btn_chat_group)
-        self._repolish(self.btn_chat_farm)
-
-    def _send_chat_message(self):
-        text = self.input_chat_msg.text().strip()
-        if not text:
-            return
-        self.input_chat_msg.clear()
-        self.fs_bridge.send_chat_message(self._chat_scope, text)
-
-    def _poll_chat_tick(self):
-        messages = self.fs_bridge.poll_chat_messages()
-        if not messages or not hasattr(self, "chat_view"):
-            return
-        for msg in messages:
-            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
-            if key in self._seen_chat_keys:
-                continue
-            self._seen_chat_keys.add(key)
-            scope = msg.get("scope", "group")
-            sender = msg.get("sender", "Gracz")
-            farm_name = msg.get("farmName", "")
-            text = msg.get("text", "")
-            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
-            color = "#38bdf8" if scope == "group" else "#4ade80"
-            self.chat_view.append(
-                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
-                f'<b>{sender}:</b> {text}'
-            )
-
     # ── Akcje Radio ──
 
     def _radio_select_preset(self, freq: str):
@@ -904,6 +815,8 @@ class FFBMainWindow(QMainWindow):
             self._radio_stop_broadcast()
             self.radio_mode = "CLIENT"
             self.is_channel_host = False
+            self.last_synced_url = ""
+            self.last_synced_pos = -1.0
             self.btn_radio_mode.setText("📡 ODBIORNIK (Client)")
             self.btn_radio_mode.setObjectName("RadioClientButton")
             self.radio_host_panel.setVisible(False)
@@ -983,6 +896,8 @@ class FFBMainWindow(QMainWindow):
 
         if slot.browser is not None:
             self.radio_browser_layout.addWidget(slot.browser)
+        if slot.page is not None:
+            self.ad_guard.set_page(slot.page)
 
     def _radio_add_account(self):
         """Dodaje nowe konto YT (nowy slot z osobnym profilem przeglądarki)."""
@@ -1081,9 +996,14 @@ class FFBMainWindow(QMainWindow):
         # Aktualizuj UI panelu klienta
         if hasattr(self, "lbl_client_track"):
             if track:
-                self.lbl_client_track.setText(f"♪ {track}")
+                play_sym = "▶" if playing else "⏸"
+                self.lbl_client_track.setText(f"{play_sym} {track}")
+            else:
+                self.lbl_client_track.setText("Brak audycji — oczekiwanie na hosta...")
             if host_name:
                 self.lbl_client_host.setText(f"Host: {host_name}")
+            else:
+                self.lbl_client_host.setText("Host: —")
             pos_s = int(pos_ms / 1000)
             self.lbl_client_pos.setText(f"Pozycja: {pos_s}s | Ping offset: {self.radio_sync_state.ping_offset_ms:.0f} ms")
             self.lbl_client_channel.setText(f"Kanał: {channel} MHz")
@@ -1107,8 +1027,31 @@ class FFBMainWindow(QMainWindow):
             self._repolish(self.lbl_radio_conn)
 
         # Automatyczne odtwarzanie u klienta (Python steruje wbudowanym YT Music)
-        if url and not is_host and self.radio_mode == "CLIENT" and WEBENGINE_AVAILABLE:
+        if url and self.radio_mode == "CLIENT" and WEBENGINE_AVAILABLE:
             self._radio_client_sync_playback(url, pos_ms, playing)
+
+    @staticmethod
+    def _build_yt_sync_js(target_sec: float, playing: bool, max_drift_sec: float = 1.8) -> str:
+        """Buduje skrypt JS synchronizujący pozycję i stan odtwarzania w YT Music."""
+        play_flag = "true" if playing else "false"
+        return f"""
+        (function() {{
+            var v = document.querySelector('video');
+            if (!v) return;
+            if ({max_drift_sec:.2f} <= 0 || Math.abs(v.currentTime - {target_sec:.3f}) > {max_drift_sec:.2f}) {{
+                v.currentTime = {target_sec:.3f};
+            }}
+            if ({play_flag}) {{
+                if (v.paused) {{
+                    var btn = document.querySelector('ytmusic-player-bar #play-pause-button, #play-pause-button, .ytp-play-button');
+                    if (btn) btn.click();
+                    v.play().catch(function(){{}});
+                }}
+            }} else {{
+                if (!v.paused) v.pause();
+            }}
+        }})();
+        """
 
     def _radio_client_sync_playback(self, url: str, pos_ms: float, playing: bool):
         """Synchronizuje odtwarzanie YT u klienta z danymi od hosta (Python steruje playerem)."""
@@ -1125,54 +1068,21 @@ class FFBMainWindow(QMainWindow):
         if slot.page is None:
             return
 
+        target_sec = max(0.0, (pos_ms + self.radio_sync_state.ping_offset_ms) / 1000.0)
+
         # Załaduj URL jeśli się zmienił
         if url != self.last_synced_url:
             self.last_synced_url = url
             self.last_synced_pos = pos_ms / 1000.0
             slot.browser.load(QUrl(url))
-            def _seek_after_load():
-                offset = int(pos_ms + self.radio_sync_state.ping_offset_ms)
-                js = f"""
-                (function() {{
-                    var v = document.querySelector('video');
-                    if (v) {{
-                        v.currentTime = {offset/1000.0:.3f};
-                        if ({'true' if playing else 'false'}) {{
-                            if (v.paused) {{
-                                var btn = document.querySelector('#play-pause-button, .ytp-play-button');
-                                if (btn) btn.click();
-                                v.play().catch(function(){{}});
-                            }}
-                        }} else {{
-                            if (!v.paused) v.pause();
-                        }}
-                    }}
-                }})();
-                """
-                slot.page.runJavaScript(js)
-            QTimer.singleShot(2800, _seek_after_load)
+            QTimer.singleShot(
+                2800,
+                lambda: slot.page and slot.page.runJavaScript(
+                    self._build_yt_sync_js(target_sec, playing, max_drift_sec=0.0)
+                ),
+            )
         else:
-            target_sec = (pos_ms + self.radio_sync_state.ping_offset_ms) / 1000.0
-            js_sync = f"""
-            (function() {{
-                var v = document.querySelector('video');
-                if (v) {{
-                    if (Math.abs(v.currentTime - {target_sec:.2f}) > 1.8) {{
-                        v.currentTime = {target_sec:.2f};
-                    }}
-                    if ({'true' if playing else 'false'}) {{
-                        if (v.paused) {{
-                            var btn = document.querySelector('#play-pause-button, .ytp-play-button');
-                            if (btn) btn.click();
-                            v.play().catch(function(){{}});
-                        }}
-                    }} else {{
-                        if (!v.paused) v.pause();
-                    }}
-                }}
-            }})();
-            """
-            slot.page.runJavaScript(js_sync)
+            slot.page.runJavaScript(self._build_yt_sync_js(target_sec, playing, max_drift_sec=1.8))
 
     def _ad_guard_tick(self):
         """Co 1s sprawdza reklamę w przeglądarce (HOST i CLIENT)."""
@@ -1234,6 +1144,47 @@ class FFBMainWindow(QMainWindow):
                 self.lbl_radio_conn.setObjectName("RadioConnLabel")
             self._repolish(self.lbl_radio_conn)
 
+    def _on_udp_radio_sync(self, pkt: dict, addr):
+        """Callback gdy RadioUDPServer otrzyma radio_sync z Lua przez UDP."""
+        self.radio_sync_state.update_from_sync(
+            url=pkt.get("url", ""),
+            track_name=pkt.get("track", ""),
+            pos_ms=float(pkt.get("pos_ms", 0.0)),
+            is_playing=bool(pkt.get("playing", False)),
+            host_name=pkt.get("host", ""),
+            channel=pkt.get("channel", "1.00"),
+        )
+        if hasattr(self, "lbl_client_track"):
+            track = pkt.get("track", "")
+            if track:
+                play_sym = "▶" if pkt.get("playing", False) else "⏸"
+                self.lbl_client_track.setText(f"{play_sym} {track}")
+            host_name = pkt.get("host", "")
+            if host_name:
+                self.lbl_client_host.setText(f"Host: {host_name}")
+            else:
+                self.lbl_client_host.setText("Host: —")
+            pos_ms = float(pkt.get("pos_ms", 0.0))
+            pos_s = int(pos_ms / 1000)
+            self.lbl_client_pos.setText(f"Pozycja: {pos_s}s | Ping offset: {self.radio_sync_state.ping_offset_ms:.0f} ms")
+            self.lbl_client_channel.setText(f"Kanał: {pkt.get('channel', '1.00')} MHz")
+
+    def _on_udp_ad_pause(self, pkt: dict, addr):
+        """Callback gdy RadioUDPServer otrzyma ad_pause z Lua przez UDP."""
+        if not self._ad_banner_visible:
+            self._show_ad_banner(pkt.get("by", "?"), float(pkt.get("duration_ms", 30000)))
+            self.ad_guard.pause_playback()
+
+    def _on_udp_ad_resume(self, pkt: dict, addr):
+        """Callback gdy RadioUDPServer otrzyma ad_resume z Lua przez UDP."""
+        if self._ad_banner_visible:
+            self._hide_ad_banner()
+            self.ad_guard.resume_at(float(pkt.get("pos_ms", 0.0)))
+
+    def _on_udp_ping_ack(self, pkt: dict, addr):
+        """Callback gdy RadioUDPServer otrzyma ping_ack z Lua przez UDP."""
+        pass  # ping offset is already updated inside RadioUDPServer._dispatch
+
     def toggle_autoffb(self):
         self.autoffb_enabled = not self.autoffb_enabled
         if self.autoffb_enabled:
@@ -1266,7 +1217,7 @@ class FFBMainWindow(QMainWindow):
         if connected:
             self.bottom_bar.setObjectName("BottomBarConnected")
             self.lbl_bottom_status.setText(
-                f"✓ POŁĄCZONO Z {game_name} — Mostek osEngine aktywny (< 1 ms)"
+                f"✓ POŁĄCZONO Z {game_name} — Mostek FSBridge aktywny (< 1 ms)"
             )
         elif not any_mod_installed:
             self.bottom_bar.setObjectName("BottomBarNoMod")
@@ -1326,7 +1277,7 @@ class FFBMainWindow(QMainWindow):
                 farm_disp = farm_name if farm_name else (f"ID {farm_id}" if farm_id > 0 else "Brak")
                 self.lbl_chat_identity.setText(f"Gracz: {player_name} | Gospodarstwo: {farm_disp}")
 
-            # Przeliczenie FFB przez silnik ffbEngine i wysłanie przez osEngine
+            # Przeliczenie FFB przez silnik ffbEngine i wysłanie przez ffbOs
             if self.autoffb_enabled and not self.sim_timer.isActive():
                 calculated_force = self.physics_engine.apply_to_device(self.device_manager, data)
                 pct = int((abs(calculated_force) / 32767.0) * 100)
@@ -1468,7 +1419,7 @@ class FFBMainWindow(QMainWindow):
         self.val_hud_class = QLabel(self.physics_engine.active_terrain.__class__.__name__)
         self.val_hud_class.setObjectName("SimMetricValue")
 
-        lbl_hud3 = QLabel("Sygnał osEngine")
+        lbl_hud3 = QLabel("Sygnał ffbOs")
         lbl_hud3.setObjectName("SimMetricTitle")
         self.val_hud_evdev = QLabel("0")
         self.val_hud_evdev.setObjectName("SimMetricValue")
@@ -1794,108 +1745,6 @@ class FFBMainWindow(QMainWindow):
 
         c_layout.addLayout(action_row)
         layout.addWidget(card)
-
-
-
-    def init_tab_chat(self):
-        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
-        layout = QVBoxLayout(self.tab_chat)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(12)
-
-        top_card = QFrame()
-        top_card.setObjectName("Card")
-        t_layout = QHBoxLayout(top_card)
-        t_layout.setContentsMargins(16, 10, 16, 10)
-        t_layout.setSpacing(10)
-
-        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
-        lbl_title.setObjectName("SectionHeader")
-        t_layout.addWidget(lbl_title)
-        t_layout.addStretch()
-
-        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
-        self.lbl_chat_identity.setObjectName("ValueBadge")
-        t_layout.addWidget(self.lbl_chat_identity)
-        layout.addWidget(top_card)
-
-        scope_row = QHBoxLayout()
-        scope_row.setSpacing(10)
-
-        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
-        self.btn_chat_group.setObjectName("PrimaryButton")
-        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
-        scope_row.addWidget(self.btn_chat_group)
-
-        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
-        self.btn_chat_farm.setObjectName("PresetChip")
-        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
-        scope_row.addWidget(self.btn_chat_farm)
-
-        scope_row.addStretch()
-        layout.addLayout(scope_row)
-
-        self.chat_view = QTextEdit()
-        self.chat_view.setReadOnly(True)
-        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
-        layout.addWidget(self.chat_view, stretch=1)
-
-        input_row = QHBoxLayout()
-        input_row.setSpacing(10)
-
-        self.input_chat_msg = QLineEdit()
-        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
-        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
-        input_row.addWidget(self.input_chat_msg, stretch=1)
-
-        btn_send = QPushButton("Wyślij")
-        btn_send.setObjectName("PrimaryButton")
-        btn_send.setCursor(Qt.PointingHandCursor)
-        btn_send.clicked.connect(self._send_chat_message)
-        input_row.addWidget(btn_send)
-
-        layout.addLayout(input_row)
-
-    def _set_chat_scope(self, scope: str):
-        self._chat_scope = scope
-        if scope == "group":
-            self.btn_chat_group.setObjectName("PrimaryButton")
-            self.btn_chat_farm.setObjectName("PresetChip")
-        else:
-            self.btn_chat_group.setObjectName("PresetChip")
-            self.btn_chat_farm.setObjectName("PrimaryButton")
-        self._repolish(self.btn_chat_group)
-        self._repolish(self.btn_chat_farm)
-
-    def _send_chat_message(self):
-        text = self.input_chat_msg.text().strip()
-        if not text:
-            return
-        self.input_chat_msg.clear()
-        self.fs_bridge.send_chat_message(self._chat_scope, text)
-
-    def _poll_chat_tick(self):
-        messages = self.fs_bridge.poll_chat_messages()
-        if not messages or not hasattr(self, "chat_view"):
-            return
-        for msg in messages:
-            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
-            if key in self._seen_chat_keys:
-                continue
-            self._seen_chat_keys.add(key)
-            scope = msg.get("scope", "group")
-            sender = msg.get("sender", "Gracz")
-            farm_name = msg.get("farmName", "")
-            text = msg.get("text", "")
-            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
-            color = "#38bdf8" if scope == "group" else "#4ade80"
-            self.chat_view.append(
-                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
-                f'<b>{sender}:</b> {text}'
-            )
-        layout.addStretch()
 
     def _on_overall_gain_changed(self, value: int):
         self.physics_engine.overall_gain = value / 100.0
@@ -2298,107 +2147,6 @@ class FFBMainWindow(QMainWindow):
 
         layout.addWidget(card)
 
-
-
-    def init_tab_chat(self):
-        """Zakładka CZAT — czat grupowy (wszyscy) i gospodarstwa (farma) z nickami z gry."""
-        layout = QVBoxLayout(self.tab_chat)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(12)
-
-        top_card = QFrame()
-        top_card.setObjectName("Card")
-        t_layout = QHBoxLayout(top_card)
-        t_layout.setContentsMargins(16, 10, 16, 10)
-        t_layout.setSpacing(10)
-
-        lbl_title = QLabel("💬 Czat Multiplayer (FS22 & FS25)")
-        lbl_title.setObjectName("SectionHeader")
-        t_layout.addWidget(lbl_title)
-        t_layout.addStretch()
-
-        self.lbl_chat_identity = QLabel("Gracz: — | Gospodarstwo: —")
-        self.lbl_chat_identity.setObjectName("ValueBadge")
-        t_layout.addWidget(self.lbl_chat_identity)
-        layout.addWidget(top_card)
-
-        scope_row = QHBoxLayout()
-        scope_row.setSpacing(10)
-
-        self.btn_chat_group = QPushButton("🌍 Czat Grupowy (Wszyscy)")
-        self.btn_chat_group.setObjectName("PrimaryButton")
-        self.btn_chat_group.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_group.clicked.connect(lambda: self._set_chat_scope("group"))
-        scope_row.addWidget(self.btn_chat_group)
-
-        self.btn_chat_farm = QPushButton("🚜 Czat Gospodarstwa (Farma)")
-        self.btn_chat_farm.setObjectName("PresetChip")
-        self.btn_chat_farm.setCursor(Qt.PointingHandCursor)
-        self.btn_chat_farm.clicked.connect(lambda: self._set_chat_scope("farm"))
-        scope_row.addWidget(self.btn_chat_farm)
-
-        scope_row.addStretch()
-        layout.addLayout(scope_row)
-
-        self.chat_view = QTextEdit()
-        self.chat_view.setReadOnly(True)
-        self.chat_view.setPlaceholderText("Brak wiadomości. Wpisz wiadomość poniżej, aby wysłać ją przez mod FS...")
-        layout.addWidget(self.chat_view, stretch=1)
-
-        input_row = QHBoxLayout()
-        input_row.setSpacing(10)
-
-        self.input_chat_msg = QLineEdit()
-        self.input_chat_msg.setPlaceholderText("Napisz wiadomość do graczy (Enter wysyła)...")
-        self.input_chat_msg.returnPressed.connect(self._send_chat_message)
-        input_row.addWidget(self.input_chat_msg, stretch=1)
-
-        btn_send = QPushButton("Wyślij")
-        btn_send.setObjectName("PrimaryButton")
-        btn_send.setCursor(Qt.PointingHandCursor)
-        btn_send.clicked.connect(self._send_chat_message)
-        input_row.addWidget(btn_send)
-
-        layout.addLayout(input_row)
-
-    def _set_chat_scope(self, scope: str):
-        self._chat_scope = scope
-        if scope == "group":
-            self.btn_chat_group.setObjectName("PrimaryButton")
-            self.btn_chat_farm.setObjectName("PresetChip")
-        else:
-            self.btn_chat_group.setObjectName("PresetChip")
-            self.btn_chat_farm.setObjectName("PrimaryButton")
-        self._repolish(self.btn_chat_group)
-        self._repolish(self.btn_chat_farm)
-
-    def _send_chat_message(self):
-        text = self.input_chat_msg.text().strip()
-        if not text:
-            return
-        self.input_chat_msg.clear()
-        self.fs_bridge.send_chat_message(self._chat_scope, text)
-
-    def _poll_chat_tick(self):
-        messages = self.fs_bridge.poll_chat_messages()
-        if not messages or not hasattr(self, "chat_view"):
-            return
-        for msg in messages:
-            key = (msg.get("ts"), msg.get("scope"), msg.get("sender"), msg.get("text"))
-            if key in self._seen_chat_keys:
-                continue
-            self._seen_chat_keys.add(key)
-            scope = msg.get("scope", "group")
-            sender = msg.get("sender", "Gracz")
-            farm_name = msg.get("farmName", "")
-            text = msg.get("text", "")
-            badge = "[GRUPA]" if scope == "group" else f"[FARMA {farm_name or msg.get('farmId', '')}]"
-            color = "#38bdf8" if scope == "group" else "#4ade80"
-            self.chat_view.append(
-                f'<span style="color:{color};font-weight:bold;">{badge}</span> '
-                f'<b>{sender}:</b> {text}'
-            )
-
     def append_log(self, message: str):
         ts = datetime.now().strftime("%H:%M:%S")
         self.log_history.append(f"[{ts}] {message}")
@@ -2412,7 +2160,7 @@ class FFBMainWindow(QMainWindow):
 
     def load_stylesheet(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        css_dir = os.path.join(base_dir, "ffbCreatorFile", "css")
+        css_dir = os.path.join(base_dir, "gui", "styles")
 
         combined_qss = []
         if os.path.isdir(css_dir):

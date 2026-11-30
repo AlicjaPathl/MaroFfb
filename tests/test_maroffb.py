@@ -2,14 +2,17 @@ import json
 import os
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
 from build import build_mod, check_syntax, validate_mod
 from connectEngine.discovery import GameEntry, GamePlatform
 from connectEngine.installer import InstallStatus, ModInstaller
 from connectEngine.protocol import MaroProtocol, MusicCmdPacket, PROTOCOL_VERSION, TelemetryPacket
-from ffbEngine.engine import FFBPhysicsEngine
-from osEngine.fs import FSBridge
+from ffbEngine.core import FFBPhysicsEngine
+from ffbGame.fs.all.telemetry import FSBridge
+from radioEngine.engine import RadioEngine
+from radioEngine.sync import RadioPacket, RadioSyncState, PKT_RADIO_SYNC
 
 
 class TestMaroFfbV1(unittest.TestCase):
@@ -69,7 +72,7 @@ class TestMaroFfbV1(unittest.TestCase):
             res = installer.install(entry)
             self.assertIn(res.status, (InstallStatus.OK, InstallStatus.UPDATED))
             self.assertTrue(installer.is_installed(entry))
-            self.assertEqual(installer.get_installed_version(entry), "1.1.0.0")
+            self.assertEqual(installer.get_installed_version(entry), "3.0.0.0")
 
             rem = installer.uninstall(entry)
             self.assertEqual(rem.status, InstallStatus.REMOVED)
@@ -92,7 +95,7 @@ class TestMaroFfbV1(unittest.TestCase):
             self.assertEqual(data["speed"], 18.0)
 
     def test_updater_version_and_asset_selection(self):
-        from connectEngine.updater import compute_sha256, parse_sha256sums, parse_version, select_best_asset
+        from connectEngine.auto_updater import compute_sha256, parse_sha256sums, parse_version, select_best_asset
 
         self.assertGreater(parse_version("v2.0.1"), parse_version("2.0.0"))
         self.assertGreater(parse_version("2.1.0"), parse_version("v2.0.9"))
@@ -137,6 +140,75 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertTrue(hasattr(win, "btn_check_update"))
         self.assertTrue(hasattr(win, "chat_view"))
         win.close()
+
+    def test_fs_bridge_radio_and_chat_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = os.path.join(tmp, "FarmingSimulator2025")
+            mod_settings = os.path.join(game_dir, "modSettings")
+            os.makedirs(mod_settings, exist_ok=True)
+
+            bridge = FSBridge(udp_port=0)
+            bridge.telemetry_paths = [os.path.join(mod_settings, "maroffb_telemetry.json")]
+            bridge.music_cmd_paths = [os.path.join(mod_settings, "maroffb_music_cmd.xml")]
+            bridge.radio_cmd_paths = [os.path.join(mod_settings, "maroffb_radio_cmd.xml")]
+            bridge.radio_state_paths = [os.path.join(mod_settings, "maroffb_radio_state.json")]
+            bridge.chat_out_paths = [os.path.join(mod_settings, "maroffb_chat_out.xml")]
+            bridge.chat_in_paths = [os.path.join(mod_settings, "maroffb_chat_in.json")]
+
+            bridge.broadcast_music(
+                track_name='Rock & Roll "Live"',
+                yt_url="https://music.youtube.com/watch?v=abc&list=xyz",
+                pos_sec=42.5,
+                is_playing=True,
+                channel="2.50",
+                is_host=True,
+            )
+            music_root = ET.parse(bridge.music_cmd_paths[0]).getroot()
+            self.assertEqual(music_root.tag, "maroMusicCmd")
+            self.assertEqual(music_root.attrib["channel"], "2.50")
+            self.assertEqual(music_root.attrib["track"], 'Rock & Roll "Live"')
+            self.assertEqual(music_root.attrib["playing"], "true")
+
+            bridge.send_radio_command("ad_start", channel="2.50", duration_ms=15000)
+            radio_root = ET.parse(bridge.radio_cmd_paths[0]).getroot()
+            self.assertEqual(radio_root.tag, "maroRadioCmd")
+            self.assertEqual(radio_root.attrib["cmd"], "ad_start")
+            self.assertEqual(radio_root.attrib["duration_ms"], "15000")
+
+            with open(bridge.radio_state_paths[0], "w", encoding="utf-8") as f:
+                json.dump({"type": "radio_sync", "channel": "2.50", "track": "Song A", "playing": True}, f)
+            state = bridge.poll_radio_state()
+            self.assertIsNotNone(state)
+            self.assertEqual(state["channel"], "2.50")
+            self.assertTrue(state["playing"])
+
+            bridge.send_chat_message("group", "Cześć & hej!")
+            chat_root = ET.parse(bridge.chat_out_paths[0]).getroot()
+            self.assertEqual(chat_root.tag, "maroChatOut")
+            self.assertEqual(chat_root.attrib["scope"], "group")
+            self.assertEqual(chat_root.attrib["text"], "Cześć & hej!")
+
+            with open(bridge.chat_in_paths[0], "w", encoding="utf-8") as f:
+                json.dump([{"sender": "Maro", "text": "Siema"}], f)
+            msgs = bridge.poll_chat_messages()
+            self.assertEqual(len(msgs), 1)
+            self.assertEqual(msgs[0]["sender"], "Maro")
+            bridge.close()
+
+    def test_radio_engine_slots_and_sync(self):
+        eng = RadioEngine()
+        self.assertEqual(len(eng.slots), 1)
+        self.assertTrue(eng.can_host("1.00"))
+        eng.add_account("Konto_2")
+        self.assertEqual(len(eng.slots), 2)
+        eng.cleanup_all()
+
+        pkt = RadioPacket.decode(RadioPacket.encode(PKT_RADIO_SYNC, channel="1.50", track="Test", pos_ms=1200, playing=True))
+        self.assertIsNotNone(pkt)
+        self.assertEqual(pkt["type"], PKT_RADIO_SYNC)
+        sync_state = RadioSyncState()
+        sync_state.update_from_sync(url="https://music.youtube.com/watch?v=1", track_name="Test", pos_ms=1200, is_playing=True, host_name="Host", channel="1.50")
+        self.assertGreaterEqual(sync_state.get_current_pos_ms(), 1200.0)
 
 
 if __name__ == "__main__":

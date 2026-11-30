@@ -11,23 +11,25 @@ except ImportError as exc:
     EVDEV_AVAILABLE = False
     EVDEV_IMPORT_ERROR = str(exc)
 
+from . import BaseDeviceManager
 
-class LinuxDeviceManager:
+
+class LinuxDeviceManager(BaseDeviceManager):
     """
-    Obsługa sprzętowa kierownic i efektów Force Feedback na systemie Linux (evdev).
+    Hardware handling for steering wheels and Force Feedback effects on Linux (evdev).
     """
 
     def __init__(self):
-        self.device = None
-        self.device_path: Optional[str] = None
-        self.device_name: str = ""
-        self.effect_id: int = -1
-        self.is_active: bool = False
-        self.available: bool = EVDEV_AVAILABLE
-        self.init_error: str = EVDEV_IMPORT_ERROR
+        self._device = None
+        self._device_path: Optional[str] = None
+        self._device_name: str = ""
+        self._effect_id: int = -1
+        self._is_active: bool = False
+        self._available: bool = EVDEV_AVAILABLE
+        self._init_error: str = EVDEV_IMPORT_ERROR
 
     def list_ffb_devices(self) -> List[Tuple[str, str, bool]]:
-        """Zwraca posortowaną listę (ścieżka, nazwa, czy_obsługuje_FFB)."""
+        """Return sorted list of (path, name, has_ffb)."""
         if not EVDEV_AVAILABLE:
             return []
 
@@ -35,7 +37,7 @@ class LinuxDeviceManager:
         try:
             paths = evdev.list_devices()
         except Exception as e:
-            print(f"[LinuxDeviceManager] Błąd listowania urządzeń: {e}")
+            print(f"[LinuxDeviceManager] Error listing devices: {e}")
             return devices
 
         for path in paths:
@@ -46,7 +48,7 @@ class LinuxDeviceManager:
                 has_ff = ecodes.EV_FF in caps
                 devices.append((path, dev.name, has_ff))
             except PermissionError:
-                devices.append((path, f"{path} (brak uprawnień)", False))
+                devices.append((path, f"{path} (permission denied)", False))
             except Exception:
                 continue
             finally:
@@ -56,54 +58,54 @@ class LinuxDeviceManager:
                     except Exception:
                         pass
 
-        # Urządzenia FFB zawsze na początku listy
+        # FFB devices always at the top of the list
         devices.sort(key=lambda item: (not item[2], item[1].lower()))
         return devices
 
-    def open_device(self, path: str) -> Tuple[bool, str]:
+    def open_device(self, device_id: str) -> Tuple[bool, str]:
         self.close()
         if not EVDEV_AVAILABLE:
-            return False, f"Brak modułu python-evdev ({self.init_error}). Zainstaluj: pip install evdev"
+            return False, f"python-evdev module not available ({self._init_error}). Install: pip install evdev"
 
         try:
-            dev = evdev.InputDevice(path)
+            dev = evdev.InputDevice(device_id)
             caps = dev.capabilities()
             if ecodes.EV_FF not in caps:
                 name = dev.name
                 dev.close()
-                return False, f"Urządzenie '{name}' nie obsługuje Force Feedback (EV_FF)."
+                return False, f"Device '{name}' does not support Force Feedback (EV_FF)."
 
-            self.device = dev
-            self.device_path = path
-            self.device_name = dev.name
-            return True, f"Połączono z {self.device_name}"
+            self._device = dev
+            self._device_path = device_id
+            self._device_name = dev.name
+            return True, f"Connected to {self._device_name}"
         except PermissionError:
-            self.device = None
-            self.device_path = None
+            self._device = None
+            self._device_path = None
             return False, (
-                f"Brak uprawnień do {path}. Dodaj użytkownika do grupy 'input' "
-                f"(sudo usermod -aG input $USER) lub ustaw regułę udev."
+                f"Permission denied for {device_id}. Add user to 'input' group "
+                f"(sudo usermod -aG input $USER) or set udev rule."
             )
         except Exception as e:
-            self.device = None
-            self.device_path = None
+            self._device = None
+            self._device_path = None
             return False, str(e)
 
     def get_device_capabilities(self) -> Dict[str, Any]:
-        """Zwraca szczegóły techniczne podłączonego urządzenia FFB."""
+        """Return technical details of connected FFB device."""
         info: Dict[str, Any] = {
             "available": EVDEV_AVAILABLE,
-            "connected": self.device is not None,
-            "name": self.device_name or "Brak",
-            "path": self.device_path or "Brak",
+            "connected": self._device is not None,
+            "name": self._device_name or "None",
+            "path": self._device_path or "None",
             "ff_effects_count": 0,
             "supported_effects": [],
         }
-        if not EVDEV_AVAILABLE or not self.device:
+        if not EVDEV_AVAILABLE or not self._device:
             return info
 
         try:
-            caps = self.device.capabilities(verbose=True)
+            caps = self._device.capabilities(verbose=True)
             ff_list = []
             for ev_key, codes in caps.items():
                 if isinstance(ev_key, tuple) and ev_key[1] == ecodes.EV_FF:
@@ -113,55 +115,55 @@ class LinuxDeviceManager:
                         else:
                             ff_list.append(str(code_item))
             info["supported_effects"] = ff_list
-            info["ff_effects_count"] = getattr(self.device, "ff_effects_count", 0)
+            info["ff_effects_count"] = getattr(self._device, "ff_effects_count", 0)
         except Exception as e:
             info["error"] = str(e)
         return info
 
     def set_gain(self, percent: int) -> bool:
-        """Ustawia globalne sprzętowe wzmocnienie FFB (0-100%)."""
-        if not EVDEV_AVAILABLE or not self.device:
+        """Set global hardware FFB gain (0-100%)."""
+        if not EVDEV_AVAILABLE or not self._device:
             return False
         try:
             clamped = max(0, min(100, int(percent)))
             value = int((clamped / 100.0) * 0xFFFF)
-            self.device.write(ecodes.EV_FF, ecodes.FF_GAIN, value)
+            self._device.write(ecodes.EV_FF, ecodes.FF_GAIN, value)
             return True
         except Exception:
             return False
 
     def set_autocenter(self, percent: int) -> bool:
-        """Ustawia sprzętowe samocentrowanie kierownicy (0-100%)."""
-        if not EVDEV_AVAILABLE or not self.device:
+        """Set hardware autocenter (0-100%)."""
+        if not EVDEV_AVAILABLE or not self._device:
             return False
         try:
             clamped = max(0, min(100, int(percent)))
             value = int((clamped / 100.0) * 0xFFFF)
-            self.device.write(ecodes.EV_FF, ecodes.FF_AUTOCENTER, value)
+            self._device.write(ecodes.EV_FF, ecodes.FF_AUTOCENTER, value)
             return True
         except Exception:
             return False
 
     def close(self):
         self.stop_force()
-        if self.device:
+        if self._device:
             try:
-                self.device.close()
+                self._device.close()
             except Exception:
                 pass
-            self.device = None
-            self.device_path = None
-            self.device_name = ""
+            self._device = None
+            self._device_path = None
+            self._device_name = ""
 
     def send_constant_force(self, level: int) -> bool:
-        if not EVDEV_AVAILABLE or not self.device:
+        if not EVDEV_AVAILABLE or not self._device:
             return False
 
         level = max(-32767, min(32767, int(level)))
         try:
             effect = evdev.ff.Effect(
                 ecodes.FF_CONSTANT,
-                -1 if self.effect_id < 0 else self.effect_id,
+                -1 if self._effect_id < 0 else self._effect_id,
                 16384,
                 evdev.ff.Trigger(0, 0),
                 evdev.ff.Replay(0, 0),
@@ -173,31 +175,43 @@ class LinuxDeviceManager:
                 ),
             )
             try:
-                self.effect_id = self.device.upload_effect(effect)
+                self._effect_id = self._device.upload_effect(effect)
             except OSError:
-                # Niektóre sterowniki wymagają skasowania przed ponownym uploadem
-                if self.effect_id >= 0:
+                # Some drivers require erasing before re-uploading
+                if self._effect_id >= 0:
                     try:
-                        self.device.erase_effect(self.effect_id)
+                        self._device.erase_effect(self._effect_id)
                     except Exception:
                         pass
-                self.effect_id = -1
+                self._effect_id = -1
                 effect.id = -1
-                self.effect_id = self.device.upload_effect(effect)
+                self._effect_id = self._device.upload_effect(effect)
 
-            self.device.write(ecodes.EV_FF, self.effect_id, 1)
-            self.is_active = True
+            self._device.write(ecodes.EV_FF, self._effect_id, 1)
+            self._is_active = True
             return True
         except Exception as e:
-            print(f"[LinuxDeviceManager] Błąd wysyłania siły: {e}")
+            print(f"[LinuxDeviceManager] Error sending force: {e}")
             return False
 
     def stop_force(self):
-        if EVDEV_AVAILABLE and self.device and self.effect_id >= 0:
+        if EVDEV_AVAILABLE and self._device and self._effect_id >= 0:
             try:
-                self.device.write(ecodes.EV_FF, self.effect_id, 0)
-                self.device.erase_effect(self.effect_id)
+                self._device.write(ecodes.EV_FF, self._effect_id, 0)
+                self._device.erase_effect(self._effect_id)
             except Exception:
                 pass
-        self.effect_id = -1
-        self.is_active = False
+        self._effect_id = -1
+        self._is_active = False
+
+    @property
+    def is_active(self) -> bool:
+        return self._is_active
+
+    @property
+    def device_name(self) -> str:
+        return self._device_name
+
+    @property
+    def device_path(self) -> str:
+        return self._device_path or ""

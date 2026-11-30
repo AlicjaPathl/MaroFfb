@@ -1,4 +1,4 @@
-# MaroFFB Studio v2.0.3
+# MaroFFB Studio v3.0.0
 
 Zaawansowany system **Force Feedback**, **H-Shiftera (18 biegów + D/N/R)**, **synchronizowanego radia multiplayer (YT Music)** oraz **czatu graczy (grupowy + gospodarstwa)** dla **Farming Simulator 22** i **Farming Simulator 25** na **Windows** i **Linux**.
 

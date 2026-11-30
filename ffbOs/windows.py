@@ -3,6 +3,8 @@ import platform
 from ctypes import wintypes
 from typing import List, Tuple, Dict, Any, Optional
 
+from . import BaseDeviceManager
+
 
 class _GUID(ctypes.Structure):
     _fields_ = [
@@ -96,26 +98,25 @@ _GUID_ConstantForce = _GUID(0x13541C20, 0x8E33, 0x11D0, (ctypes.c_ubyte * 8)(0x9
 _NULL_GUID_STR = "{00000000-0000-0000-0000-000000000000}"
 
 
-class WindowsDeviceManager:
+class WindowsDeviceManager(BaseDeviceManager):
     """
-    Sprzętowa obsługa kierownic i efektów Force Feedback na systemie Windows (DirectInput 8).
-    Wykorzystuje natywną bibliotekę systemową dinput8.dll przez ctypes (bez zewnętrznych zależności).
-    Na Linuksie działa jako kompatybilna zaślepka (stub).
+    Hardware handling for steering wheels and Force Feedback effects on Windows (DirectInput 8).
+    Uses native system library dinput8.dll via ctypes (no external dependencies).
     """
 
     def __init__(self):
-        self.device: Optional[str] = None
-        self.device_name = "Brak"
-        self.device_path = ""
-        self.is_active = False
-        self.available = platform.system() == "Windows"
-        self.last_force = 0
-        self.gain_percent = 100
-        self.autocenter_percent = 0
-        self.detected_devices: Dict[str, Dict[str, Any]] = {}
-        self.init_error = "" if self.available else "Moduł DirectInput8 jest dostępny wyłącznie w systemie Windows."
+        self._device_id: Optional[str] = None
+        self._device_name = "None"
+        self._device_path = ""
+        self._is_active = False
+        self._available = platform.system() == "Windows"
+        self._last_force = 0
+        self._gain_percent = 100
+        self._autocenter_percent = 0
+        self._detected_devices: Dict[str, Dict[str, Any]] = {}
+        self._init_error = "" if self._available else "DirectInput8 module is only available on Windows."
 
-        # Uchwyty COM / Win32
+        # COM / Win32 handles
         self._dinput8 = None
         self._user32 = None
         self._kernel32 = None
@@ -134,7 +135,7 @@ class WindowsDeviceManager:
         self._eff_start = None
         self._eff_stop = None
 
-        if self.available:
+        if self._available:
             self._init_directinput()
 
     def _init_directinput(self):
@@ -168,9 +169,9 @@ class WindowsDeviceManager:
             if hr == 0 and pDI:
                 self._pDI = pDI
             else:
-                self.init_error = f"DirectInput8Create nie powiodło się (0x{hr & 0xFFFFFFFF:08X})"
+                self._init_error = f"DirectInput8Create failed (0x{hr & 0xFFFFFFFF:08X})"
         except Exception as exc:
-            self.init_error = str(exc)
+            self._init_error = str(exc)
 
     def _ensure_hwnd(self):
         if self._hwnd or not self._user32:
@@ -190,8 +191,8 @@ class WindowsDeviceManager:
 
     def _scan_directinput_devices(self) -> List[Tuple[str, str, bool]]:
         devices: List[Tuple[str, str, bool]] = []
-        self.detected_devices.clear()
-        if not self.available or not self._pDI:
+        self._detected_devices.clear()
+        if not self._available or not self._pDI:
             return devices
 
         try:
@@ -217,35 +218,35 @@ class WindowsDeviceManager:
             enum_fn(self._pDI, 4, cb, None, 0x00000001)
 
             for guid_str, name, has_ffb, guid_copy in collected:
-                self.detected_devices[guid_str] = {
+                self._detected_devices[guid_str] = {
                     "name": name,
                     "has_ffb": has_ffb,
                     "guid": guid_copy,
                 }
                 devices.append((guid_str, name, has_ffb))
         except Exception as exc:
-            self.init_error = str(exc)
+            self._init_error = str(exc)
 
         return devices
 
     def list_ffb_devices(self) -> List[Tuple[str, str, bool]]:
-        if not self.available:
+        if not self._available:
             return []
         return self._scan_directinput_devices()
 
-    def open_device(self, path: str) -> Tuple[bool, str]:
-        if not self.available:
-            return False, "Ten moduł jest przeznaczony dla systemu Windows."
+    def open_device(self, device_id: str) -> Tuple[bool, str]:
+        if not self._available:
+            return False, "This module is for Windows only."
         if not self._pDI:
-            return False, self.init_error or "Brak zainicjalizowanego DirectInput8."
+            return False, self._init_error or "DirectInput8 not initialized."
 
         self.close()
-        if path not in self.detected_devices:
+        if device_id not in self._detected_devices:
             self._scan_directinput_devices()
 
-        info = self.detected_devices.get(path)
+        info = self._detected_devices.get(device_id)
         if not info:
-            return False, f"Nie znaleziono urządzenia DirectInput: {path}"
+            return False, f"DirectInput device not found: {device_id}"
 
         try:
             self._ensure_hwnd()
@@ -258,7 +259,7 @@ class WindowsDeviceManager:
             guid = info["guid"]
             hr = create_dev(self._pDI, ctypes.byref(guid), ctypes.byref(pDev), None)
             if hr != 0 or not pDev:
-                return False, f"CreateDevice błąd: 0x{hr & 0xFFFFFFFF:08X}"
+                return False, f"CreateDevice error: 0x{hr & 0xFFFFFFFF:08X}"
 
             dvt = ctypes.cast(pDev, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
             set_data_fmt = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_DIDATAFORMAT))(dvt[11])
@@ -288,15 +289,15 @@ class WindowsDeviceManager:
             hr = set_data_fmt(pDev, ctypes.byref(self._data_fmt))
             if hr != 0:
                 self._com_release(pDev)
-                return False, f"SetDataFormat błąd: 0x{hr & 0xFFFFFFFF:08X}"
+                return False, f"SetDataFormat error: 0x{hr & 0xFFFFFFFF:08X}"
 
             # DISCL_EXCLUSIVE (0x1) | DISCL_BACKGROUND (0x8) = 0x9
             hr = set_coop(pDev, self._hwnd, 0x09)
             if hr != 0:
                 self._com_release(pDev)
-                return False, f"SetCooperativeLevel błąd: 0x{hr & 0xFFFFFFFF:08X}"
+                return False, f"SetCooperativeLevel error: 0x{hr & 0xFFFFFFFF:08X}"
 
-            # Wyłącz domyślne sprężynowanie autocenter Windowsa (DIPROP_AUTOCENTER = 9)
+            # Disable Windows default autocenter spring (DIPROP_AUTOCENTER = 9)
             prop = _DIPROPDWORD()
             prop.diph.dwSize = ctypes.sizeof(_DIPROPDWORD)
             prop.diph.dwHeaderSize = ctypes.sizeof(_DIPROPHEADER)
@@ -308,12 +309,12 @@ class WindowsDeviceManager:
             hr = acquire(pDev)
             if hr not in (0, 1):
                 self._com_release(pDev)
-                return False, f"Acquire błąd: 0x{hr & 0xFFFFFFFF:08X}"
+                return False, f"Acquire error: 0x{hr & 0xFFFFFFFF:08X}"
 
             self._pDev = pDev
-            self.device = path
-            self.device_path = path
-            self.device_name = info["name"]
+            self._device_id = device_id
+            self._device_path = device_id
+            self._device_name = info["name"]
 
             if info["has_ffb"]:
                 self._cf_struct = _DICONSTANTFORCE(0)
@@ -343,38 +344,38 @@ class WindowsDeviceManager:
                     self._eff_stop = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(evt[8])
                     self._eff_start(pEff, 1, 0)
                 else:
-                    return False, f"CreateEffect (FF_CONSTANT) błąd: 0x{hr_eff & 0xFFFFFFFF:08X}"
+                    return False, f"CreateEffect (FF_CONSTANT) error: 0x{hr_eff & 0xFFFFFFFF:08X}"
 
-            self.is_active = True
-            return True, f"Połączono sprzętowo (DirectInput8 FFB): {self.device_name}"
+            self._is_active = True
+            return True, f"Connected (DirectInput8 FFB): {self._device_name}"
         except Exception as exc:
             self.close()
-            return False, f"Wyjątek DirectInput8: {exc}"
+            return False, f"DirectInput8 exception: {exc}"
 
     def get_device_capabilities(self) -> Dict[str, Any]:
-        info = self.detected_devices.get(self.device_path, {})
+        info = self._detected_devices.get(self._device_path, {})
         has_ffb = bool(info.get("has_ffb", False))
         return {
-            "available": self.available,
-            "connected": self.device is not None,
-            "name": self.device_name if self.device else "Brak",
-            "path": self.device_path if self.device else "Brak",
+            "available": self._available,
+            "connected": self._device_id is not None,
+            "name": self._device_name if self._device_id else "None",
+            "path": self._device_path if self._device_id else "None",
             "ff_effects_count": 1 if (self._pEff is not None or has_ffb) else 0,
             "supported_effects": ["FF_CONSTANT (DirectInput8)"] if has_ffb else [],
-            "last_force": self.last_force,
+            "last_force": self._last_force,
         }
 
     def set_gain(self, percent: int) -> bool:
-        self.gain_percent = max(0, min(100, int(percent)))
+        self._gain_percent = max(0, min(100, int(percent)))
         if self._pEff and self._eff_struct and self._eff_set_params:
-            self._eff_struct.dwGain = int(self.gain_percent * 100)
+            self._eff_struct.dwGain = int(self._gain_percent * 100)
             # DIEP_GAIN = 0x04
             self._eff_set_params(self._pEff, ctypes.byref(self._eff_struct), 0x04)
-        return self.device is not None
+        return self._device_id is not None
 
     def set_autocenter(self, percent: int) -> bool:
-        self.autocenter_percent = max(0, min(100, int(percent)))
-        return self.device is not None
+        self._autocenter_percent = max(0, min(100, int(percent)))
+        return self._device_id is not None
 
     def close(self):
         self.stop_force()
@@ -393,20 +394,20 @@ class WindowsDeviceManager:
                 pass
             self._com_release(self._pDev)
             self._pDev = None
-        self.device = None
-        self.is_active = False
+        self._device_id = None
+        self._is_active = False
 
     def send_constant_force(self, level: int) -> bool:
-        if not self.device or not self._pEff or not self._eff_set_params or not self._cf_struct:
+        if not self._device_id or not self._pEff or not self._eff_set_params or not self._cf_struct:
             return False
-        # Konwersja ze skali [-32767, 32767] na skalę DirectInput [-10000, 10000]
+        # Convert from scale [-32767, 32767] to DirectInput scale [-10000, 10000]
         di_mag = int((max(-32767, min(32767, int(level))) / 32767.0) * 10000)
         di_mag = max(-10000, min(10000, di_mag))
         self._cf_struct.lMagnitude = di_mag
         # DIEP_TYPESPECIFICPARAMS (0x100) | DIEP_START (0x20000000)
         hr = self._eff_set_params(self._pEff, ctypes.byref(self._eff_struct), 0x20000100)
         if hr != 0 and self._pDev:
-            # Próba ponownego Acquire() jeśli okno straciło focus
+            # Retry Acquire() if window lost focus
             try:
                 dvt = ctypes.cast(self._pDev, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
                 acquire = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(dvt[7])
@@ -414,8 +415,8 @@ class WindowsDeviceManager:
                 hr = self._eff_set_params(self._pEff, ctypes.byref(self._eff_struct), 0x20000100)
             except Exception:
                 pass
-        self.last_force = di_mag
-        self.is_active = hr == 0
+        self._last_force = di_mag
+        self._is_active = hr == 0
         return hr == 0
 
     def stop_force(self):
@@ -426,6 +427,17 @@ class WindowsDeviceManager:
                 self._eff_stop(self._pEff)
             except Exception:
                 pass
-        self.last_force = 0
-        self.is_active = False
+        self._last_force = 0
+        self._is_active = False
 
+    @property
+    def is_active(self) -> bool:
+        return self._is_active
+
+    @property
+    def device_name(self) -> str:
+        return self._device_name
+
+    @property
+    def device_path(self) -> str:
+        return self._device_path

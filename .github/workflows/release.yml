@@ -99,8 +99,10 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name MaroFFB_Studio_Windows `
             --add-data "build;build" `
             --add-data "maroFfbCommon;maroFfbCommon" `
-            --add-data "portFs;portFs" `
-            --hidden-import osEngine.windows `
+            --add-data "ffbGame;ffbGame" `
+            --add-data "gui;gui" `
+            --hidden-import ffbOs.windows `
+            --hidden-import ffbGame.fs.all.telemetry `
             ffbGui.py
 
       - name: Test Windows EXE (--version)
@@ -168,8 +170,10 @@ jobs:
           pyinstaller --noconfirm --onefile --name MaroFFB_Studio_Linux \
             --add-data "build:build" \
             --add-data "maroFfbCommon:maroFfbCommon" \
-            --add-data "portFs:portFs" \
-            --hidden-import osEngine.linux \
+            --add-data "ffbGame:ffbGame" \
+            --add-data "gui:gui" \
+            --hidden-import ffbOs.linux \
+            --hidden-import ffbGame.fs.all.telemetry \
             ffbGui.py
           ./dist/MaroFFB_Studio_Linux --version
 

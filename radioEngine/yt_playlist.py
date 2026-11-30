@@ -242,7 +242,7 @@ class YTPlaylistApp(QMainWindow):
 
     def load_stylesheet(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        css_path = os.path.join(base_dir, "ffbCreatorFile", "css", "yt.qss")
+        css_path = os.path.join(base_dir, "..", "gui", "styles", "yt.qss")
         if os.path.exists(css_path):
             with open(css_path, "r", encoding="utf-8") as f:
                 self.setStyleSheet(f.read())

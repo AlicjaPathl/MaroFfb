@@ -2,6 +2,12 @@
 """
 Cross-platform build and syntax verification script for MaroFfb (FS22 & FS25).
 Works on both Windows and Linux without requiring GNU Make or `find`.
+New modular structure:
+- ffbEngine/ - Game-independent FFB physics engine
+- ffbOs/ - OS-specific device managers (Windows/Linux) + wheel profiles
+- ffbGame/ - Game-specific implementations (FS22, FS25, future ETS/ATS)
+- connectEngine/ - Discovery, installer, protocol, auto-updater
+- radioEngine/ - Radio/music functionality
 """
 
 import argparse
@@ -22,37 +28,78 @@ ROOT_DIR = Path(__file__).resolve().parent
 BUILD_DIR = ROOT_DIR / "build"
 COMMON_DIR = ROOT_DIR / "maroFfbCommon"
 
+# New structure ports
 PORTS = {
     "fs22": {
-        "port_dir": ROOT_DIR / "portFs" / "fs22",
+        "port_dir": ROOT_DIR / "ffbGame" / "fs" / "22",
+        "common_dir": ROOT_DIR / "ffbGame" / "fs" / "all",
+        "mod_source": ROOT_DIR / "ffbGame" / "fs" / "22" / "mod_content",
         "output": BUILD_DIR / "maroffb_fs22" / "FS22_maroFfb.zip",
     },
     "fs25": {
-        "port_dir": ROOT_DIR / "portFs" / "fs25",
+        "port_dir": ROOT_DIR / "ffbGame" / "fs" / "25",
+        "common_dir": ROOT_DIR / "ffbGame" / "fs" / "all",
+        "mod_source": ROOT_DIR / "ffbGame" / "fs" / "25" / "mod_content",
         "output": BUILD_DIR / "maroffb_fs25" / "FS25_maroFfb.zip",
     },
 }
 
 
 def build_mod(target: str) -> Path:
-    """Build mod ZIP package by merging maroFfbCommon and portFs/<target>."""
+    """Build mod ZIP package by merging common files and port-specific files."""
     if target not in PORTS:
         raise ValueError(f"Unknown target: {target}")
 
     cfg = PORTS[target]
-    port_dir: Path = cfg["port_dir"]
     output_zip: Path = cfg["output"]
 
     files_map: dict[str, Path] = {}
-    for base_dir in (COMMON_DIR, port_dir):
-        if not base_dir.is_dir():
-            raise FileNotFoundError(f"Missing source directory: {base_dir}")
-        for root, _, filenames in os.walk(base_dir):
+
+    def should_skip(path: Path) -> bool:
+        parts = path.parts
+        return "__pycache__" in parts or any(p.startswith(".") for p in parts)
+
+    # Add common FS files
+    common_dir = cfg["common_dir"]
+    if common_dir.is_dir():
+        for root, _, filenames in os.walk(common_dir):
+            root_path = Path(root)
+            if should_skip(root_path):
+                continue
             for fname in filenames:
-                if base_dir == port_dir and fname == "port.mk":
+                src_path = Path(root) / fname
+                if should_skip(src_path):
+                    continue
+                rel_path = src_path.relative_to(common_dir).as_posix()
+                files_map[rel_path] = src_path
+
+    # Add port-specific files
+    mod_source = cfg["mod_source"]
+    if mod_source.is_dir():
+        for root, _, filenames in os.walk(mod_source):
+            root_path = Path(root)
+            if should_skip(root_path):
+                continue
+            for fname in filenames:
+                if fname == "port.mk":
                     continue
                 src_path = Path(root) / fname
-                rel_path = src_path.relative_to(base_dir).as_posix()
+                if should_skip(src_path):
+                    continue
+                rel_path = src_path.relative_to(mod_source).as_posix()
+                files_map[rel_path] = src_path
+
+    # Add maroFfbCommon files
+    if COMMON_DIR.is_dir():
+        for root, _, filenames in os.walk(COMMON_DIR):
+            root_path = Path(root)
+            if should_skip(root_path):
+                continue
+            for fname in filenames:
+                src_path = Path(root) / fname
+                if should_skip(src_path):
+                    continue
+                rel_path = src_path.relative_to(COMMON_DIR).as_posix()
                 files_map[rel_path] = src_path
 
     output_zip.parent.mkdir(parents=True, exist_ok=True)
@@ -128,16 +175,103 @@ def validate_mod(target: str) -> bool:
     return True
 
 
-def build_release_time() -> int:
-    """
-    Build all available release artifacts into build/releas-time/:
-      - FS22_maroFfb.zip & FS25_maroFfb.zip (validated)
-      - Windows EXE (+ Inno Setup if installed) or Linux binary (+ DEB/RPM/AppImage/Flatpak/Arch if tools exist)
-      - RELEASE_NOTES.md, sbom.cdx.json, SHA256SUMS.txt
-    """
+def build_python_package() -> int:
+    """Build the Python application package using PyInstaller."""
     from connectEngine.version import APP_NAME, APP_VERSION
 
-    out_dir = BUILD_DIR / "releas-time"
+    out_dir = BUILD_DIR / "release"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    sys_name = platform.system()
+    sep = ";" if sys_name == "Windows" else ":"
+    pyinstaller_ok = subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--version"],
+        capture_output=True,
+        text=True,
+    ).returncode == 0
+
+    if not pyinstaller_ok:
+        print("[INFO] PyInstaller not installed - skipping binary build")
+        return 1
+
+    # Build data files to include
+    data_dirs = [
+        ("build", "build"),
+        ("maroFfbCommon", "maroFfbCommon"),
+        ("gui", "gui"),
+        ("ffbEngine", "ffbEngine"),
+        ("ffbOs", "ffbOs"),
+        ("ffbGame", "ffbGame"),
+        ("connectEngine", "connectEngine"),
+        ("radioEngine", "radioEngine"),
+    ]
+
+    add_data_args = []
+    for src, dst in data_dirs:
+        src_path = ROOT_DIR / src
+        if src_path.exists():
+            add_data_args.extend(["--add-data", f"{src_path}{sep}{dst}"])
+
+    hidden_imports = [
+        "--hidden-import", "ffbEngine.core",
+        "--hidden-import", "ffbEngine.terrain",
+        "--hidden-import", "ffbOs.windows",
+        "--hidden-import", "ffbOs.linux",
+        "--hidden-import", "ffbOs.wheel.cobra_gt987pro",
+        "--hidden-import", "ffbGame.fs.all.telemetry",
+        "--hidden-import", "ffbGame.fs.22",
+        "--hidden-import", "ffbGame.fs.25",
+        "--hidden-import", "connectEngine.auto_updater",
+        "--hidden-import", "connectEngine.discovery",
+        "--hidden-import", "connectEngine.installer",
+        "--hidden-import", "connectEngine.protocol",
+        "--hidden-import", "connectEngine.version",
+        "--hidden-import", "radioEngine.engine",
+        "--hidden-import", "radioEngine.broadcaster",
+        "--hidden-import", "radioEngine.sync",
+        "--hidden-import", "radioEngine.ad_guard",
+    ]
+
+    if sys_name == "Windows":
+        cmd = [
+            sys.executable, "-m", "PyInstaller",
+            "--noconfirm", "--onefile", "--windowed",
+            "--name", "MaroFFB_Studio_Windows",
+            "--distpath", str(out_dir),
+            "--workpath", str(BUILD_DIR / "pyinstaller_work"),
+            "--specpath", str(BUILD_DIR),
+            *add_data_args,
+            *hidden_imports,
+            "ffbGui.py",
+        ]
+    else:
+        cmd = [
+            sys.executable, "-m", "PyInstaller",
+            "--noconfirm", "--onefile",
+            "--name", "MaroFFB_Studio_Linux",
+            "--distpath", str(out_dir),
+            "--workpath", str(BUILD_DIR / "pyinstaller_work"),
+            "--specpath", str(BUILD_DIR),
+            *add_data_args,
+            *hidden_imports,
+            "ffbGui.py",
+        ]
+
+    res = subprocess.run(cmd, cwd=str(ROOT_DIR))
+    if res.returncode != 0:
+        print("[WARN] PyInstaller build failed.")
+        return 1
+
+    return 0
+
+
+def build_release() -> int:
+    """Build all release artifacts."""
+    from connectEngine.version import APP_NAME, APP_VERSION
+
+    out_dir = BUILD_DIR / "release"
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -149,52 +283,24 @@ def build_release_time() -> int:
             return 1
         shutil.copy2(zip_path, out_dir / zip_path.name)
 
-    # 2. Build desktop binary via PyInstaller (if available)
-    sys_name = platform.system()
-    sep = ";" if sys_name == "Windows" else ":"
-    pyinstaller_ok = subprocess.run(
-        [sys.executable, "-m", "PyInstaller", "--version"],
-        capture_output=True,
-        text=True,
-    ).returncode == 0
+    # 2. Build desktop binary via PyInstaller
+    if build_python_package() != 0:
+        print("[WARN] Binary build failed, continuing with mods only")
 
-    if pyinstaller_ok:
-        if sys_name == "Windows":
-            cmd = [
-                sys.executable, "-m", "PyInstaller",
-                "--noconfirm", "--onefile", "--windowed",
-                "--name", "MaroFFB_Studio_Windows",
-                "--distpath", str(out_dir),
-                "--workpath", str(BUILD_DIR / "pyinstaller_work"),
-                "--specpath", str(BUILD_DIR),
-                "--add-data", f"build{sep}build",
-                "--add-data", f"maroFfbCommon{sep}maroFfbCommon",
-                "--add-data", f"portFs{sep}portFs",
-                "--hidden-import", "osEngine.windows",
-                "ffbGui.py",
-            ]
-            res = subprocess.run(cmd, cwd=str(ROOT_DIR))
-            if res.returncode != 0:
-                print("[WARN] PyInstaller Windows build failed.")
-        elif sys_name == "Linux":
-            cmd = [
-                sys.executable, "-m", "PyInstaller",
-                "--noconfirm", "--onefile",
-                "--name", "MaroFFB_Studio_Linux",
-                "--distpath", str(out_dir),
-                "--workpath", str(BUILD_DIR / "pyinstaller_work"),
-                "--specpath", str(BUILD_DIR),
-                "--add-data", f"build{sep}build",
-                "--add-data", f"maroFfbCommon{sep}maroFfbCommon",
-                "--add-data", f"portFs{sep}portFs",
-                "--hidden-import", "osEngine.linux",
-                "ffbGui.py",
-            ]
-            res = subprocess.run(cmd, cwd=str(ROOT_DIR))
-            if res.returncode != 0:
-                print("[WARN] PyInstaller Linux build failed.")
+    # Copy built binary to release
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        exe_src = BUILD_DIR / "pyinstaller_work" / "MaroFFB_Studio_Windows.exe"
+        if not exe_src.exists():
+            exe_src = BUILD_DIR / "MaroFFB_Studio_Windows.exe"
+        if exe_src.exists():
+            shutil.copy2(exe_src, out_dir / "MaroFFB_Studio_Windows.exe")
     else:
-        print("[INFO] PyInstaller nie jest zainstalowany w tym środowisku — pominięto binarkę desktopową.")
+        exe_src = BUILD_DIR / "pyinstaller_work" / "MaroFFB_Studio_Linux"
+        if not exe_src.exists():
+            exe_src = BUILD_DIR / "MaroFFB_Studio_Linux"
+        if exe_src.exists():
+            shutil.copy2(exe_src, out_dir / "MaroFFB_Studio_Linux")
 
     # 3. Copy RELEASE_NOTES.md & generate SBOM
     notes = ROOT_DIR / "RELEASE_NOTES.md"
@@ -228,7 +334,7 @@ def build_release_time() -> int:
             sums_lines.append(f"{h.hexdigest()}  {item.name}")
     (out_dir / "SHA256SUMS.txt").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
 
-    print(f"\n[RELEASE-TIME READY] Output directory: {out_dir}")
+    print(f"\n[RELEASE READY] Output directory: {out_dir}")
     for item in sorted(out_dir.iterdir()):
         if item.is_file():
             print(f"  - {item.name} ({item.stat().st_size} bytes)")
@@ -237,7 +343,7 @@ def build_release_time() -> int:
 
 def check_syntax() -> bool:
     """Validate Python and XML syntax across the entire project."""
-    ignored = {"__pycache__", "build", ".venv", ".git"}
+    ignored = {"__pycache__", "build", ".venv", ".git", "pyinstaller_work"}
     ok = True
     py_files = [
         p for p in ROOT_DIR.rglob("*.py")
@@ -287,7 +393,7 @@ def install_mods(target_game: str | None = None) -> int:
         entries = [e for e in entries if e.game_id == want_id]
 
     if not entries:
-        print("Nie znaleziono lokalnych instalacji FS22/FS25. Paczki ZIP czekają w katalogu build/.")
+        print("No local FS22/FS25 installations found. ZIP packages waiting in build/.")
         return 0
 
     installer = ModInstaller(build_dir=str(BUILD_DIR))
@@ -304,7 +410,7 @@ def main() -> int:
         "action",
         nargs="?",
         default="all",
-        choices=["all", "fs22", "fs25", "check", "validate", "release-all", "clean", "install", "install-fs22", "install-fs25"],
+        choices=["all", "fs22", "fs25", "check", "validate", "release", "clean", "install", "install-fs22", "install-fs25", "build-app"],
         help="Build action to execute (default: all)",
     )
     args = parser.parse_args()
@@ -318,8 +424,10 @@ def main() -> int:
         build_mod("fs22")
         build_mod("fs25")
         return 0 if (validate_mod("fs22") and validate_mod("fs25")) else 1
-    if args.action == "release-all":
-        return build_release_time()
+    if args.action == "release":
+        return build_release()
+    if args.action == "build-app":
+        return build_python_package()
     if args.action == "install":
         return install_mods(None)
     if args.action == "install-fs22":

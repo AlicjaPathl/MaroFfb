@@ -4,7 +4,7 @@ connectEngine/version.py — Centralna definicja wersji aplikacji i repozytorium
 
 APP_NAME = "MaroFFB Studio"
 APP_ID = "io.github.alicyapathl.MaroFFB"
-APP_VERSION = "2.0.3"
+APP_VERSION = "3.0.0"
 GITHUB_OWNER = "AlicjaPathl"
 GITHUB_REPO = "MaroFfb"
 GITHUB_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"

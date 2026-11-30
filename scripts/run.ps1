@@ -1,7 +1,6 @@
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Candidates = @(
-    (Join-Path $Root ".venv\Scripts\python.exe"),
-    (Join-Path (Split-Path -Parent $Root) ".venv\Scripts\python.exe")
+    (Join-Path $Root ".venv\Scripts\python.exe")
 )
 
 $Py = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1

@@ -1,6 +1,6 @@
-# MaroFFB Studio v2.0.3
+# MaroFFB Studio v3.0.0
 
-**Data wydania:** 2026-11-29  
+**Data wydania:** 2026-11-30  
 **Repozytorium:** https://github.com/AlicjaPathl/MaroFfb
 
 ---
@@ -8,16 +8,15 @@
 ## Zawartość wydania
 - **Windows (binarka przenośna):** `MaroFFB_Studio_Windows.exe`
 - **Linux (samodzielna binarka):** `MaroFFB_Studio_Linux`
-- **Mody:** `FS22_maroFfb.zip`, `FS25_maroFfb.zip`
+- **Mody (v3.0.0.0):** `FS22_maroFfb.zip`, `FS25_maroFfb.zip`
 - **Integralność:** `SHA256SUMS.txt`, `sbom.cdx.json`
 
-## Nowe funkcje i poprawki (względem v2.0.0)
-- **Naprawione Radio YT Music (`PySide6 6.12`):** przejście na `JSON.stringify` w `runJavaScript()`, dzięki czemu Host poprawnie wysyła tytuł, URL i pozycję utworu, a Klient otrzymuje muzykę zamiast „Brak audycji”.
-- **Widoczny odtwarzacz YT Music u Klienta:** wspólna przeglądarka YT Music jest widoczna zarówno dla Hosta, jak i Klienta, i automatycznie sterowana przez Pythona.
-- **Pauza reklamowa (`AdGuard`):** wykrywanie reklam po stronie Hosta i Klienta oraz poprawny banner/wznowienie po reklamie.
-- **Nowa zakładka 💬 Czat Graczy:** czat grupowy (wszyscy gracze) i czat gospodarstwa (tylko farma) z automatycznym pobieraniem nicku i farmy z FS22/FS25 (`MaroChatEvent.lua`).
-- **Lepsze wykrywanie FS22/FS25 na Linuxie:** `FSBridge` korzysta z `GameDiscovery` (`libraryfolders.vdf`, Flatpak Steam, Heroic, Legendary) oraz ręcznie dodanych folderów gier.
-- **Uproszczona dystrybucja:** rezygnacja z instalatorów (Setup/DEB/RPM/Arch/Flatpak) na rzecz samodzielnych binarek dla Windows i Linux + paczek modów FS22/FS25.
+## Nowe funkcje i poprawki w v3.0.0
+- **Pełna naprawa Radia i Czatu (`FSBridge`):** przywrócono kompletną komunikację plikową z modem Lua (`maroffb_music_cmd.xml`, `maroffb_radio_cmd.xml`, `maroffb_radio_state.json`, `maroffb_chat_out.xml`, `maroffb_chat_in.json`, `maroffb_telemetry.json`) oraz fallback UDP.
+- **Poprawki `AdGuard` i przełączania slotów YT Music:** `AdGuard` automatycznie przepina się na aktywną przeglądarkę slotu przy zmianie konta/kanału.
+- **Nowa modułowa architektura:** uporządkowane pakiety `ffbEngine/`, `ffbOs/`, `ffbGame/` (FS22 & FS25), `connectEngine/`, `radioEngine/` oraz style `gui/styles/`.
+- **Poprawiona fizyka FFB na asfalcie:** ustabilizowano zachowanie kierownicy przy jeździe autostradowej oraz skalowanie masy pojazdu w różnych typach terenu.
+- **Zaktualizowane CI/CD (GitHub Actions) i testy jednostkowe:** poprawiono paczkowanie `gui/styles`, `ffbGame` i `ffbOs` w PyInstaller oraz rozszerzono testy o roundtrip radia i czatu.
 
 ## Uruchomienie
 - **Windows:** uruchom `MaroFFB_Studio_Windows.exe`.

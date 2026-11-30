@@ -105,9 +105,20 @@ class RadioSlot:
         (function() {
             var v = document.querySelector('video');
             var url = window.location.href;
-            var linkEl = document.querySelector('ytmusic-player-bar a.ytp-title-link, a.yt-simple-endpoint.style-scope.yt-formatted-string[href*="watch?v="]');
-            if (url.indexOf('watch?v=') === -1 && linkEl && linkEl.href) {
-                url = linkEl.href;
+            if (url.indexOf('watch?v=') === -1) {
+                var mp = document.querySelector('#movie_player');
+                if (mp && typeof mp.getVideoData === 'function') {
+                    var vd = mp.getVideoData();
+                    if (vd && vd.video_id) {
+                        url = 'https://music.youtube.com/watch?v=' + vd.video_id;
+                    }
+                }
+            }
+            if (url.indexOf('watch?v=') === -1) {
+                var linkEl = document.querySelector('ytmusic-player-bar a[href*="watch?v="], a.ytp-title-link[href*="watch?v="], a.yt-simple-endpoint[href*="watch?v="]');
+                if (linkEl && linkEl.href) {
+                    url = linkEl.href;
+                }
             }
             var titleEl = document.querySelector('ytmusic-player-bar .title');
             var title = titleEl ? titleEl.textContent.trim() : document.title.replace(' - YouTube Music', '').replace(' - YouTube', '').trim();

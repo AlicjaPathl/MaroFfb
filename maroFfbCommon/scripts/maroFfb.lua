@@ -23,6 +23,7 @@ MaroFFB.channelHostName = ""
 MaroFFB.channelLastUpdate = 0
 MaroFFB.lastCmdTimestamp = 0
 MaroFFB.lastRadioCmdTimestamp = 0
+MaroFFB.lastChatCmdTimestamp = 0
 MaroFFB.lastCmdReadTime = 0
 
 -- Radio telemetria odwrotna (do GUI klienta przez plik)
@@ -292,73 +293,64 @@ function MaroFFB.onChannelSyncReceived(channel, trackName, streamUrl, trackPosit
 end
 
 function MaroFFB.updateInGameAudio()
-    if not MaroFFB.channelIsPlaying or MaroFFB.channelStreamUrl == "" then
-        if MaroFFB.streamSampleId ~= nil and stopStreamedSample ~= nil then
-            stopStreamedSample(MaroFFB.streamSampleId)
-        end
-        return
+    -- Odtwarzanie audio YT Music odbywa się w aplikacji MaroFFB Studio (QWebEngineView),
+    -- więc Lua nie wywołuje loadStreamedSample z adresem URL (który w FS22 oczekuje Int).
+    return
+end
+
+function MaroFFB.loadFirstXml(filename)
+    if loadXMLFile == nil or fileExists == nil then
+        return nil
     end
-
-    if MaroFFB.currentPlayedUrl ~= MaroFFB.channelStreamUrl then
-        MaroFFB.currentPlayedUrl = MaroFFB.channelStreamUrl
-        if MaroFFB.streamSampleId ~= nil and stopStreamedSample ~= nil then
-            stopStreamedSample(MaroFFB.streamSampleId)
-            MaroFFB.streamSampleId = nil
-        end
-
-        if loadStreamedSample ~= nil then
-            MaroFFB.streamSampleId = loadStreamedSample(MaroFFB.channelStreamUrl, true, false)
-            if MaroFFB.streamSampleId ~= nil and playStreamedSample ~= nil then
-                playStreamedSample(MaroFFB.streamSampleId, 0, 0.7, 1.0)
+    local paths = {
+        "Z:/dev/shm/" .. filename,
+        "/dev/shm/" .. filename
+    }
+    if getUserProfileAppPath ~= nil then
+        table.insert(paths, getUserProfileAppPath() .. "modSettings/" .. filename)
+    end
+    for _, p in ipairs(paths) do
+        if fileExists(p) then
+            local xmlFile = loadXMLFile("MaroFFBXml", p)
+            if xmlFile ~= nil and xmlFile ~= 0 then
+                return xmlFile
             end
         end
     end
+    return nil
 end
 
 function MaroFFB.readAppChannelCommand()
-    local cmdPaths = {
-        "Z:/dev/shm/maroffb_music_cmd.json",
-        "/dev/shm/maroffb_music_cmd.json"
-    }
-    if getUserProfileAppPath ~= nil then
-        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_music_cmd.json")
+    local xmlFile = MaroFFB.loadFirstXml("maroffb_music_cmd.xml")
+    if xmlFile == nil then
+        return
     end
 
-    for _, p in ipairs(cmdPaths) do
-        local f = io.open(p, "r")
-        if f ~= nil then
-            local content = f:read("*all")
-            f:close()
-            MaroFFB.removeFileSafe(p)
+    local ts = tonumber(getXMLString(xmlFile, "maroMusicCmd#timestamp")) or 0
+    if ts > 0 and ts > MaroFFB.lastCmdTimestamp then
+        MaroFFB.lastCmdTimestamp = ts
+        local channel = getXMLString(xmlFile, "maroMusicCmd#channel") or "1.00"
+        local track = getXMLString(xmlFile, "maroMusicCmd#track") or ""
+        local url = getXMLString(xmlFile, "maroMusicCmd#url") or ""
+        local pos = getXMLFloat(xmlFile, "maroMusicCmd#pos") or 0
+        local playing = getXMLBool(xmlFile, "maroMusicCmd#playing") == true
+        local isHost = getXMLBool(xmlFile, "maroMusicCmd#isHost") == true
+        local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Host"
 
-            if content ~= nil and content ~= "" then
-                local ts = tonumber(content:match('"timestamp"%s*:%s*([%d%.]+)')) or 0
-                if ts == 0 or ts > MaroFFB.lastCmdTimestamp then
-                    if ts > 0 then
-                        MaroFFB.lastCmdTimestamp = ts
-                    end
-                    local channel = content:match('"channel"%s*:%s*"([^"]*)"') or "1.00"
-                    local track = content:match('"track"%s*:%s*"([^"]*)"') or ""
-                    local url = content:match('"url"%s*:%s*"([^"]*)"') or ""
-                    local pos = tonumber(content:match('"pos"%s*:%s*([%d%.]+)')) or 0
-                    local playing = content:find('"playing"%s*:%s*true') ~= nil
-                    local isHost = content:find('"isHost"%s*:%s*true') ~= nil
-                    local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Host"
+        MaroFFB.currentChannel = channel
+        MaroFFB.isHost = isHost
 
-                    MaroFFB.currentChannel = channel
-                    MaroFFB.isHost = isHost
+        -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
+        MaroFFB.onChannelSyncReceived(channel, track, url, pos, playing, sender)
 
-                    -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
-                    MaroFFB.onChannelSyncReceived(channel, track, url, pos, playing, sender)
-
-                    -- Rozgłoś do klientów przez FS event
-                    if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
-                        MaroMusicSyncEvent.sendEvent(channel, track, url, pos, playing, sender)
-                    end
-                end
-                break
-            end
+        -- Rozgłoś do klientów przez FS event
+        if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
+            MaroMusicSyncEvent.sendEvent(channel, track, url, pos, playing, sender)
         end
+    end
+
+    if delete ~= nil then
+        delete(xmlFile)
     end
 end
 
@@ -455,67 +447,55 @@ function MaroFFB.writeRadioState()
 end
 
 function MaroFFB.readAppRadioCommand()
-    local cmdPaths = {}
-    if getUserProfileAppPath ~= nil then
-        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_radio_cmd.json")
+    local xmlFile = MaroFFB.loadFirstXml("maroffb_radio_cmd.xml")
+    if xmlFile == nil then
+        return
     end
-    table.insert(cmdPaths, "Z:/dev/shm/maroffb_radio_cmd.json")
 
-    for _, p in ipairs(cmdPaths) do
-        local f = io.open(p, "r")
-        if f ~= nil then
-            local content = f:read("*all")
-            f:close()
-            MaroFFB.removeFileSafe(p)
+    local ts = tonumber(getXMLString(xmlFile, "maroRadioCmd#timestamp")) or 0
+    if ts > 0 and ts > MaroFFB.lastRadioCmdTimestamp then
+        MaroFFB.lastRadioCmdTimestamp = ts
+        local cmdType = getXMLString(xmlFile, "maroRadioCmd#cmd") or ""
 
-            if content ~= nil and content ~= "" then
-                local cmdType = content:match('"cmd"%s*:%s*"([^"]*)"') or ""
+        if cmdType == "ad_start" then
+            local duration = getXMLFloat(xmlFile, "maroRadioCmd#duration_ms") or 30000
+            local channel = getXMLString(xmlFile, "maroRadioCmd#channel") or MaroFFB.currentChannel
+            local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Gracz"
+            if MaroAdEvent ~= nil then
+                MaroAdEvent.sendPause(channel, sender, duration)
+            end
 
-                if cmdType == "ad_start" then
-                    -- GUI klienta wykrył reklamę
-                    local duration = tonumber(content:match('"duration_ms"%s*:%s*([%d%.]+)')) or 30000
-                    local channel = content:match('"channel"%s*:%s*"([^"]*)"') or MaroFFB.currentChannel
-                    local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Gracz"
-                    if MaroAdEvent ~= nil then
-                        MaroAdEvent.sendPause(channel, sender, duration)
-                    end
+        elseif cmdType == "ad_resume" then
+            local resumePos = getXMLFloat(xmlFile, "maroRadioCmd#pos_ms") or 0
+            local channel = getXMLString(xmlFile, "maroRadioCmd#channel") or MaroFFB.currentChannel
+            if MaroAdEvent ~= nil then
+                MaroAdEvent.sendResume(channel, resumePos)
+            end
 
-                elseif cmdType == "ad_resume" then
-                    -- GUI hosta wysyła RESUME po reklamie
-                    local resumePos = tonumber(content:match('"pos_ms"%s*:%s*([%d%.]+)')) or 0
-                    local channel = content:match('"channel"%s*:%s*"([^"]*)"') or MaroFFB.currentChannel
-                    if MaroAdEvent ~= nil then
-                        MaroAdEvent.sendResume(channel, resumePos)
-                    end
+        elseif cmdType == "radio_state" then
+            local channel = getXMLString(xmlFile, "maroRadioCmd#channel") or "1.00"
+            local track = getXMLString(xmlFile, "maroRadioCmd#track") or ""
+            local url = getXMLString(xmlFile, "maroRadioCmd#url") or ""
+            local pos = getXMLFloat(xmlFile, "maroRadioCmd#pos_ms") or 0
+            local playing = getXMLBool(xmlFile, "maroRadioCmd#playing") == true
+            local isHost = getXMLBool(xmlFile, "maroRadioCmd#isHost") == true
+            local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Host"
 
-                elseif cmdType == "radio_state" then
-                    -- Host GUI aktualizuje stan muzyki
-                    local ts = tonumber(content:match('"timestamp"%s*:%s*([%d%.]+)')) or 0
-                    if ts == 0 or ts > MaroFFB.lastRadioCmdTimestamp then
-                        if ts > 0 then MaroFFB.lastRadioCmdTimestamp = ts end
-                        local channel = content:match('"channel"%s*:%s*"([^"]*)"') or "1.00"
-                        local track = content:match('"track"%s*:%s*"([^"]*)"') or ""
-                        local url = content:match('"url"%s*:%s*"([^"]*)"') or ""
-                        local pos = tonumber(content:match('"pos_ms"%s*:%s*([%d%.]+)')) or 0
-                        local playing = content:find('"playing"%s*:%s*true') ~= nil
-                        local isHost = content:find('"isHost"%s*:%s*true') ~= nil
-                        local sender = (g_currentMission ~= nil and g_currentMission.playerNickname) or "Host"
+            MaroFFB.currentChannel = channel
+            MaroFFB.isHost = isHost
 
-                        MaroFFB.currentChannel = channel
-                        MaroFFB.isHost = isHost
+            -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
+            MaroFFB.onChannelSyncReceived(channel, track, url, pos / 1000.0, playing, sender)
 
-                        -- Zaktualizuj lokalne channelTrack natychmiast (HUD hosta)
-                        MaroFFB.onChannelSyncReceived(channel, track, url, pos / 1000.0, playing, sender)
-
-                        -- Rozgłoś do klientów przez FS event (sieć multiplayer)
-                        if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
-                            MaroMusicSyncEvent.sendEvent(channel, track, url, pos / 1000.0, playing, sender)
-                        end
-                    end
-                end
-                break
+            -- Rozgłoś do klientów przez FS event (sieć multiplayer)
+            if isHost and MaroMusicSyncEvent ~= nil and MaroMusicSyncEvent.sendEvent ~= nil then
+                MaroMusicSyncEvent.sendEvent(channel, track, url, pos / 1000.0, playing, sender)
             end
         end
+    end
+
+    if delete ~= nil then
+        delete(xmlFile)
     end
 end
 
@@ -606,29 +586,24 @@ function MaroFFB.onChatMessageReceived(scope, farmId, senderName, farmName, text
 end
 
 function MaroFFB.readAppChatCommand()
-    local cmdPaths = {}
-    if getUserProfileAppPath ~= nil then
-        table.insert(cmdPaths, getUserProfileAppPath() .. "modSettings/maroffb_chat_out.json")
+    local xmlFile = MaroFFB.loadFirstXml("maroffb_chat_out.xml")
+    if xmlFile == nil then
+        return
     end
-    table.insert(cmdPaths, "Z:/dev/shm/maroffb_chat_out.json")
 
-    for _, p in ipairs(cmdPaths) do
-        local f = io.open(p, "r")
-        if f ~= nil then
-            local content = f:read("*all")
-            f:close()
-            MaroFFB.removeFileSafe(p)
-
-            if content ~= nil and content ~= "" then
-                local scope = content:match('"scope"%s*:%s*"([^"]*)"') or "group"
-                local text = content:match('"text"%s*:%s*"([^"]*)"') or ""
-                if text ~= "" and MaroChatEvent ~= nil and MaroChatEvent.sendEvent ~= nil then
-                    local playerName, farmId, farmName = MaroFFB.getPlayerAndFarmInfo()
-                    MaroChatEvent.sendEvent(scope, farmId, playerName, farmName, text)
-                end
-                break
-            end
+    local ts = tonumber(getXMLString(xmlFile, "maroChatOut#ts")) or 0
+    if ts > 0 and ts > MaroFFB.lastChatCmdTimestamp then
+        MaroFFB.lastChatCmdTimestamp = ts
+        local scope = getXMLString(xmlFile, "maroChatOut#scope") or "group"
+        local text = getXMLString(xmlFile, "maroChatOut#text") or ""
+        if text ~= "" and MaroChatEvent ~= nil and MaroChatEvent.sendEvent ~= nil then
+            local playerName, farmId, farmName = MaroFFB.getPlayerAndFarmInfo()
+            MaroChatEvent.sendEvent(scope, farmId, playerName, farmName, text)
         end
+    end
+
+    if delete ~= nil then
+        delete(xmlFile)
     end
 end
 
