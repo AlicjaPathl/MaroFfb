@@ -114,6 +114,7 @@ class FFBMainWindow(QMainWindow):
         self.radio_mode = "HOST"  # "HOST" lub "CLIENT"
         self.last_synced_url = ""
         self.last_synced_pos = -1.0
+        self._radio_browser_muted = False  # True = wyciszona przeglądarka YT (anty-pogłos)
         self.log_history = []
         self._seen_chat_keys = set()
         self._chat_scope = "group"
@@ -667,6 +668,30 @@ class FFBMainWindow(QMainWindow):
             self.radio_browser_layout.setContentsMargins(0, 0, 0, 0)
             if default_slot.browser is not None:
                 self.radio_browser_layout.addWidget(default_slot.browser)
+
+            # ── Pasek anty-pogłos ──
+            mute_bar = QFrame()
+            mute_bar.setObjectName("Card")
+            mute_layout = QHBoxLayout(mute_bar)
+            mute_layout.setContentsMargins(14, 6, 14, 6)
+            mute_layout.setSpacing(10)
+
+            self.btn_radio_mute = QPushButton("🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)")
+            self.btn_radio_mute.setObjectName("PresetChip")
+            self.btn_radio_mute.setCursor(Qt.PointingHandCursor)
+            self.btn_radio_mute.setCheckable(True)
+            self.btn_radio_mute.setChecked(False)
+            self.btn_radio_mute.clicked.connect(self._radio_toggle_browser_mute)
+            mute_layout.addWidget(self.btn_radio_mute)
+
+            lbl_mute_hint = QLabel(
+                "Wycisza audio przeglądarki (FS nie słyszy muzykę w głośnikach — tylko synchronizuje pozycję)"
+            )
+            lbl_mute_hint.setObjectName("MutedLabel")
+            lbl_mute_hint.setWordWrap(True)
+            mute_layout.addWidget(lbl_mute_hint, stretch=1)
+
+            self.radio_browser_layout.addWidget(mute_bar)
             layout.addWidget(self.radio_browser_container, stretch=1)
         else:
             fallback_card = QFrame()
@@ -1031,19 +1056,31 @@ class FFBMainWindow(QMainWindow):
             self._radio_client_sync_playback(url, pos_ms, playing)
 
     @staticmethod
-    def _build_yt_sync_js(target_sec: float, playing: bool, max_drift_sec: float = 1.8) -> str:
-        """Buduje skrypt JS synchronizujący pozycję i stan odtwarzania w YT Music."""
+    def _build_yt_sync_js(target_sec: float, playing: bool, max_drift_sec: float = 0.5) -> str:
+        """Buduje skrypt JS synchronizujący pozycję i stan odtwarzania w YT Music.
+
+        max_drift_sec=0  → zawsze seekuje (używane przy zmianie URL)
+        max_drift_sec>0  → seekuje tylko gdy drift przekracza próg (domyślnie 0.5 s)
+
+        Gdy host gra (playing=True), klient ZAWSZE wznawia odtwarzanie —
+        ręczna pauza po stronie klienta jest natychmiast korygowana przy
+        kolejnym ticku (co 1 s).
+        """
         play_flag = "true" if playing else "false"
         return f"""
         (function() {{
             var v = document.querySelector('video');
             if (!v) return;
-            if ({max_drift_sec:.2f} <= 0 || Math.abs(v.currentTime - {target_sec:.3f}) > {max_drift_sec:.2f}) {{
+            var drift = Math.abs(v.currentTime - {target_sec:.3f});
+            if ({max_drift_sec:.3f} <= 0 || drift > {max_drift_sec:.3f}) {{
                 v.currentTime = {target_sec:.3f};
             }}
             if ({play_flag}) {{
-                if (v.paused) {{
-                    var btn = document.querySelector('ytmusic-player-bar #play-pause-button, #play-pause-button, .ytp-play-button');
+                // Wymuszaj wznowienie nawet jeśli klient ręcznie pauzował
+                if (v.paused || v.ended) {{
+                    var btn = document.querySelector(
+                        'ytmusic-player-bar #play-pause-button, #play-pause-button, .ytp-play-button'
+                    );
                     if (btn) btn.click();
                     v.play().catch(function(){{}});
                 }}
@@ -1070,10 +1107,13 @@ class FFBMainWindow(QMainWindow):
 
         target_sec = max(0.0, (pos_ms + self.radio_sync_state.ping_offset_ms) / 1000.0)
 
-        # Załaduj URL jeśli się zmienił
+        # Załaduj URL jeśli się zmienił — seek od razu po załadowaniu strony
         if url != self.last_synced_url:
             self.last_synced_url = url
             self.last_synced_pos = pos_ms / 1000.0
+            # Zastosuj muting jeśli aktywny
+            if WEBENGINE_AVAILABLE and slot.page is not None:
+                slot.page.setAudioMuted(self._radio_browser_muted)
             slot.browser.load(QUrl(url))
             QTimer.singleShot(
                 2800,
@@ -1082,7 +1122,36 @@ class FFBMainWindow(QMainWindow):
                 ),
             )
         else:
-            slot.page.runJavaScript(self._build_yt_sync_js(target_sec, playing, max_drift_sec=1.8))
+            # Drift 0.5 s — klient nie może manualnie pauzować/seekować,
+            # bo przy każdym ticku (1 s) host wymusi powrót do właściwego miejsca
+            slot.page.runJavaScript(self._build_yt_sync_js(target_sec, playing, max_drift_sec=0.5))
+
+    def _radio_toggle_browser_mute(self):
+        """Wycisza / odkłącza audio przeglądarki YT Music (anty-pogłos Discord/Signal).
+
+        Gdy włączone:
+        - Przeglądarka YT Music gra cicho (Chromium audio muted)
+        - Synchronizacja pozycji i pauz NADAL działa (JS injection)
+        - Muzyka nie trafia do mikrofonu i nie powoduje pogłosu
+
+        Gdy wyłączone:
+        - Normalne odtwarzanie przez głośniki / słuchawki
+        """
+        self._radio_browser_muted = self.btn_radio_mute.isChecked()
+        label = "🔇 Przeglądarka wyciszona (anty-pogłos aktywny)" if self._radio_browser_muted \
+            else "🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)"
+        self.btn_radio_mute.setText(label)
+        self.btn_radio_mute.setObjectName("StopButton" if self._radio_browser_muted else "PresetChip")
+        self._repolish(self.btn_radio_mute)
+
+        # Zastosuj na wszystkich otwartych slotach
+        for slot in self.radio_engine.slots:
+            if slot.page is not None:
+                slot.page.setAudioMuted(self._radio_browser_muted)
+
+        state = "WYCISZONO przeglądarkę YT (anty-pogłos)" if self._radio_browser_muted \
+            else "Dźwięk przeglądarki YT WŁĄCZONY"
+        self.append_log(f"Radio: {state}")
 
     def _ad_guard_tick(self):
         """Co 1s sprawdza reklamę w przeglądarce (HOST i CLIENT)."""
