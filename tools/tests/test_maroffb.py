@@ -340,25 +340,25 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertEqual(len(ql_mgr.surfaces), 100, f"Oczekiwano 100 nawierzchni .ql, znaleziono {len(ql_mgr.surfaces)}")
         self.assertEqual(len(ql_mgr.vehicles), 100, f"Oczekiwano 100 pojazdów .ql, znaleziono {len(ql_mgr.vehicles)}")
 
-        # Sprawdzenie przykładowych powierzchni
-        surf_gravel = ql_mgr.get_surface("gravel_loose_drift")
+        # Sprawdzenie przykładowych powierzchni (nowe ID z qlDatabase v3.0)
+        surf_gravel = ql_mgr.get_surface("gravel_loose_deep")
         self.assertIsNotNone(surf_gravel)
         self.assertEqual(surf_gravel.category, "gravel")
         self.assertGreater(surf_gravel.low_torque_boost, 1.0)
 
-        surf_ice = ql_mgr.get_surface("ice_black_glaze")
+        surf_ice = ql_mgr.get_surface("ice_black")
         self.assertIsNotNone(surf_ice)
-        self.assertEqual(surf_ice.category, "snow")
+        self.assertEqual(surf_ice.category, "ice")
 
-        # Sprawdzenie przykładowych pojazdów
-        veh_fendt = ql_mgr.get_vehicle("fendt_1050_vario")
+        # Sprawdzenie przykładowych pojazdów (nowe ID z qlDatabase v3.0)
+        veh_fendt = ql_mgr.get_vehicle("fendt_942_vario")
         self.assertIsNotNone(veh_fendt)
-        self.assertEqual(veh_fendt.category, "tractor_monster")
+        self.assertEqual(veh_fendt.category, "tractor_xl")
         self.assertGreater(veh_fendt.mass_tonnes, 10.0)
 
         veh_ursus = ql_mgr.get_vehicle("ursus_c330")
         self.assertIsNotNone(veh_ursus)
-        self.assertEqual(veh_ursus.category, "tractor_small")
+        self.assertEqual(veh_ursus.category, "tractor_utility")
 
     def test_ql_integration_and_low_torque_booster(self):
         from ffbEngine.core import FFBPhysicsEngine
@@ -366,20 +366,22 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertGreaterEqual(len(eng.get_available_ql_surfaces()), 100)
         self.assertGreaterEqual(len(eng.get_available_ql_vehicles()), 100)
 
-        # Ustawienie profilu pojazdu i nawierzchni .ql
-        eng.set_vehicle_profile("fendt_1050_vario")
-        self.assertEqual(eng.active_vehicle_profile.id, "fendt_1050_vario")
-        eng.set_terrain("gravel_loose_drift")
+        # Ustawienie profilu pojazdu (nowe ID z qlDatabase v3.0)
+        eng.set_vehicle_profile("fendt_942_vario")
+        self.assertEqual(eng.active_vehicle_profile.id, "fendt_942_vario")
 
-        # Test telemetrii na prostej (steer = 0.0)
+        # Test na asfalcie na prostej — siła powinna być niska (mała tekstura, brak poślizgu)
+        eng.set_terrain("asphalt_highway")
         t_straight = {"speed": 40.0, "rpm": 1800.0, "slip": 0.0, "steer": 0.0}
         f_straight = eng.compute(t_straight, dt=0.02)
-        self.assertLess(abs(f_straight), 800.0, "Na prostej siła powinna być niska (< 800) dla stabilności")
+        self.assertLess(abs(f_straight), 800.0, "Na prostej asfalcie siła powinna być niska (< 800) dla stabilności")
 
-        # Test telemetrii w zakręcie pod obciążeniem
+        # Test na żwirze w zakręcie z poślizgiem — booster + tekstura daje dużo siły
+        eng.set_terrain("gravel_loose_deep")
         t_turn = {"speed": 25.0, "rpm": 2100.0, "slip": 0.25, "steer": 0.5}
         f_turn = eng.compute(t_turn, dt=0.02)
-        self.assertGreater(abs(f_turn), 1500.0, "Dla 1.6-1.8 Nm booster powinien wygenerować mocną siłę oporu w zakręcie")
+        self.assertGreater(abs(f_turn), 1500.0, "Dla 1.6-1.8 Nm booster powinien wygenerować mocną siłę oporu w zakręcie na żwirze")
+        self.assertLessEqual(abs(f_turn), 32767, "Siła musi być w zakresie DirectInput")
 
     def test_ql_shader_vm_and_memory_addressing(self):
         from ffbEngine.ql import QLShaderVM

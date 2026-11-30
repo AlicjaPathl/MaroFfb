@@ -1,15 +1,94 @@
-# MaroFFB .ql Surface Definition: Płyty Drogowe MON
-id = concrete_slab
-name = Płyty Drogowe MON
-category = concrete
-friction_static = 1.050
-friction_kinetic = 0.880
-drag_factor = 1.050
-roughness_freq = 13.00
-roughness_amp = 110.0
-bump_freq = 2.20
-bump_amp = 290.0
-slip_loss_threshold = 0.210
-slip_rumble_amp = 6500.0
-slip_rumble_freq = 4.80
-low_torque_boost = 1.45
+// QL Surface Script — Płyty Betonowe
+// Category: concrete  |  ID: concrete_slab
+// Compiled for MaroFFB QL Engine v3.0
+
+// ── Telemetry Inputs ───────────────────────────────────────────────────────
+in float speed_kmh      : @0x10;   // km/h  0..250
+in float steer_norm     : @0x14;   // normalized -1..1
+in float engine_rpm     : @0x18;   // RPM
+in float gear_index     : @0x1C;   // current gear
+in float slip_fl        : @0x20;   // wheel slip front-left
+in float slip_fr        : @0x24;
+in float slip_rl        : @0x28;
+in float slip_rl2       : @0x2C;
+in float accel_lat      : @0x30;   // lateral g
+in float accel_lon      : @0x34;   // longitudinal g
+
+// ── Hardware Uniforms ──────────────────────────────────────────────────────
+uniform float hw_boost    = 1.0;   // injected by compiler for low-torque wheels
+uniform float hw_gamma    = 1.0;
+
+// ── Surface Parameters ─────────────────────────────────────────────────────
+uniform float friction_s  = 0.880;
+uniform float friction_k  = 0.750;
+uniform float drag        = 1.100;
+uniform float r_freq      = 15.00;  // roughness noise frequency (Hz)
+uniform float r_amp       = 100.0;   // roughness amplitude
+uniform float b_freq      = 4.00;        // bump frequency
+uniform float b_amp       = 350.0;         // bump amplitude
+uniform float slip_thr    = 0.200;         // slip loss threshold
+uniform float slip_amp    = 5800.0;         // slip rumble amplitude
+uniform float slip_freq   = 4.80;        // slip rumble frequency
+uniform float lt_boost    = 1.38;         // low-torque boost multiplier
+
+// ── Output Channels ────────────────────────────────────────────────────────
+out float out_force;           // primary steering torque  (-32767..32767)
+out float out_terrain_rumble;  // surface texture channel
+out float out_event;           // transient impulse (potholes, ruts, curbs)
+
+// ── Helper Functions ───────────────────────────────────────────────────────
+float noise(float t, float freq) {
+    return sin(t * freq) * 0.6 + sin(t * freq * 2.73 + 1.1) * 0.3
+         + sin(t * freq * 5.17 + 2.4) * 0.1;
+}
+
+float speed_factor(float spd) {
+    return clamp(spd / 30.0, 0.0, 1.0);
+}
+
+float slip_avg() {
+    return (slip_fl + slip_fr + slip_rl + slip_rl2) * 0.25;
+}
+
+// ── Main Cyclic Update ─────────────────────────────────────────────────────
+void update(float dt) {
+    float t      = get_time();
+    float spdf   = speed_factor(speed_kmh);
+    float slip   = slip_avg();
+
+    // Surface roughness rumble
+    float roughness = noise(t, r_freq) * r_amp * spdf;
+
+    // Periodic bump pattern
+    float bump = sin(t * b_freq * 6.283) * b_amp * spdf;
+
+    // Steering resistance (friction drag scaled by speed and lateral accel)
+    float resist = drag * clamp(speed_kmh * 0.04, 0.5, 4.0)
+                       * (1.0 + abs(accel_lat) * 0.3)
+                       * friction_s;
+
+    // Combined surface channel
+    out_terrain_rumble = (roughness + bump) * hw_boost;
+
+    // Slip rumble
+    float slip_rumble = 0.0;
+    if (slip > slip_thr) {
+        slip_rumble = sin(t * slip_freq * 6.283) * slip_amp
+                    * clamp((slip - slip_thr) / 0.15, 0.0, 1.0);
+    }
+
+    // Primary force: resist + surface feel
+    out_force = clamp((resist + roughness * 0.4 + slip_rumble) * lt_boost * hw_boost,
+                      -32767.0, 32767.0);
+}
+
+// ── Event Handlers ─────────────────────────────────────────────────────────
+on pothole(float depth) {
+    // Sharp impulse scaled by pothole depth
+    float kick = depth * b_amp * 2.5 * lt_boost;
+    out_event = clamp(kick, -32767.0, 32767.0);
+}
+
+on curb(float height) {
+    out_event = clamp(height * b_amp * 1.8, -32767.0, 32767.0);
+}

@@ -1,14 +1,70 @@
-# MaroFFB .ql Vehicle Definition: Fendt 724 Vario Gen6
-id = fendt_724_vario
-name = Fendt 724 Vario Gen6
-category = tractor_heavy
-mass_tonnes = 7.90
-wheelbase_m = 2.78
-caster_angle_deg = 7.50
-power_steering_boost = 0.88
-steering_lock_deg = 900
-engine_cylinders = 6
-engine_idle_rpm = 850.0
-engine_vibration_scale = 1.00
-gear_shift_kick_intensity = 1.00
-torque_scale_low_nm = 1.40
+// QL Vehicle Script — Fendt 724 Vario
+// Category: tractor_mid  |  ID: fendt_724_vario
+// MaroFFB QL Engine v3.0
+
+in float speed_kmh    : @0x10;
+in float steer_norm   : @0x14;
+in float engine_rpm   : @0x18;
+in float gear_index   : @0x1C;
+in float slip_fl      : @0x20;
+in float slip_fr      : @0x24;
+in float accel_lat    : @0x30;
+in float accel_lon    : @0x34;
+
+uniform float hw_boost          = 1.0;
+uniform float hw_gamma          = 1.0;
+uniform float power_hp          = 240.0;
+uniform float weight_t          = 9.0;
+uniform float steer_lock_deg    = 440.0;
+uniform float ps_boost          = 0.57;
+uniform float cylinders         = 6.0;
+uniform float rpm_idle          = 800.0;
+uniform float rpm_max           = 2300.0;
+uniform float vibe_scale        = 0.67;
+uniform float gear_kick         = 0.61;
+uniform float gear_count        = 999.0;
+uniform float mass_sense        = 0.79;
+uniform float lt_boost          = 1.31;
+
+out float out_force;
+out float out_engine_vibe;
+out float out_centering;
+out float out_event;
+
+float rpm_norm() {
+    return clamp((engine_rpm - rpm_idle) / (rpm_max - rpm_idle), 0.0, 1.0);
+}
+float speed_norm() {
+    return clamp(speed_kmh / 100.0, 0.0, 1.0);
+}
+float engine_harmonics(float t) {
+    float base = cylinders * 0.5;
+    float h1   = sin(t * base * 6.283) * 0.55;
+    float h2   = sin(t * base * 12.566 + 0.8) * 0.28;
+    float h3   = sin(t * base * 18.849 + 1.6) * 0.12;
+    return (h1 + h2 + h3) * rpm_norm() * vibe_scale;
+}
+float assist_factor() {
+    return max(0.60, 1.50 - ps_boost * 0.50);
+}
+void update(float dt) {
+    float t    = get_time();
+    float spd  = speed_norm();
+    float slip = (slip_fl + slip_fr) * 0.5;
+    out_engine_vibe = engine_harmonics(t) * 800.0 * hw_boost;
+    float sat = steer_norm * spd * mass_sense * weight_t * assist_factor();
+    out_centering = clamp(sat * 12000.0, -18000.0, 18000.0);
+    float lat_feel = accel_lat * weight_t * 0.4 * assist_factor();
+    float slip_kick = 0.0;
+    if (slip > 0.15) {
+        slip_kick = sin(t * 8.0) * slip * 5000.0 * hw_boost;
+    }
+    float primary = out_centering + lat_feel * 3000.0 + slip_kick;
+    out_force = clamp(primary * lt_boost * hw_boost, -32767.0, 32767.0);
+}
+on gear_shift(float new_gear) {
+    out_event = clamp(gear_kick * 4000.0 * lt_boost * hw_boost, -32767.0, 32767.0);
+}
+on collision(float impact_g) {
+    out_event = clamp(impact_g * 8000.0 * lt_boost, -32767.0, 32767.0);
+}

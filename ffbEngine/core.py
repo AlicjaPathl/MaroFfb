@@ -31,6 +31,8 @@ from .physics.terrain_synthesizer import TerrainSynthesizer
 from .physics.drivetrain_harmonics import DrivetrainHarmonics
 from .physics.wheel_torque_adapter import LowTorqueWheelAdapter
 from .games import get_game_adapter, AbstractGameAdapter, GameTelemetryFrame
+from .ql.vm import QLShaderVM
+from .ql.compiler import QLBinaryPackage
 
 
 class FFBPhysicsEngine:
@@ -81,10 +83,53 @@ class FFBPhysicsEngine:
             "total": 0,
         }
 
+        # QL Script VM (optional — loaded via load_ffb_script / load_ql_source)
+        self._ql_vm: Optional[QLShaderVM] = None
+        self._ql_vm_enabled: bool = False
+
     def set_game(self, game_id: str) -> None:
         """Selects active simulator (fs22, fs25, ets2, ac, beamng)."""
         self.active_game_id = game_id.lower().strip()
         self.game_adapter = get_game_adapter(self.active_game_id)
+
+    # ---------------------------------------------------------------- QL VM API
+    def load_ffb_script(self, path: str) -> bool:
+        """Loads a compiled .ffb binary and arms the QL VM.
+        When armed, compute() blends QL VM output_channels into the final force.
+        Returns True on success."""
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            pkg = QLBinaryPackage.deserialize(data)
+            self._ql_vm = QLShaderVM.from_source(pkg.source_code)
+            # Inject wheel hardware uniforms from binary header
+            self._ql_vm.set_uniform("hw_boost", pkg.target_wheel.boost_factor)
+            self._ql_vm.set_uniform("hw_gamma", pkg.target_wheel.gamma)
+            self._ql_vm_enabled = True
+            return True
+        except Exception:
+            self._ql_vm_enabled = False
+            return False
+
+    def load_ql_source(self, source_code: str) -> bool:
+        """Compiles and loads a .ql source string directly (dev/debug mode)."""
+        try:
+            self._ql_vm = QLShaderVM.from_source(source_code)
+            self._ql_vm_enabled = True
+            return True
+        except Exception:
+            self._ql_vm_enabled = False
+            return False
+
+    def unload_ql_script(self):
+        """Disarms the QL VM; engine falls back to native Python effects."""
+        self._ql_vm = None
+        self._ql_vm_enabled = False
+
+    def dispatch_ql_event(self, event_name: str, *args):
+        """Sends a game event into the active QL VM event handler."""
+        if self._ql_vm and self._ql_vm_enabled:
+            self._ql_vm.dispatch_event(event_name, *args)
 
     # Backward-compatible gain properties
     @property
@@ -261,6 +306,29 @@ class FFBPhysicsEngine:
         # 11. Overall gain and low-pass filter
         raw_total = (terrain_force + engine_vibe + centering + damper_force + shift_force + soft_lock_force) * self.overall_gain
         smoothed = self.low_pass.apply(raw_total, dt)
+
+        # 11b. QL VM blend — when a .ffb script is active its output channels
+        #      augment (additively) the native Python force pipeline.
+        if self._ql_vm and self._ql_vm_enabled:
+            self._ql_vm.load_telemetry(norm, dt=dt, sim_time=self.sim_step)
+            vm_force = self._ql_vm.execute_update(dt)
+            ch = self._ql_vm.output_channels
+            # Named channel mixing:
+            #   out_force          → replaces raw_total (full override when non-zero)
+            #   out_centering      → added to centering (aligning torque trim)
+            #   out_engine_vibe    → added to engine vibration channel
+            #   out_terrain_rumble → added to terrain channel
+            #   out_damper         → added to damper channel
+            #   out_event          → transient impulse (bumps, kerbs, shifts)
+            if abs(vm_force) > 1.0:
+                # Script has an opinion on primary force — blend 60/40 VM/native
+                smoothed = smoothed * 0.40 + vm_force * 0.60
+            # Additive channels
+            smoothed += ch.get("out_centering", 0.0) * self.overall_gain
+            smoothed += ch.get("out_engine_vibe", 0.0) * self.overall_gain
+            smoothed += ch.get("out_terrain_rumble", 0.0) * self.overall_gain
+            smoothed += ch.get("out_damper", 0.0) * self.overall_gain
+            smoothed += ch.get("out_event", 0.0) * self.overall_gain
 
         # 12. Low-Torque Booster for 1.6 - 1.8 Nm steering wheels
         # Elevates subtle road texture, bumps, and resistance while keeping straight-line highway stability
