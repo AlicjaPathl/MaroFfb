@@ -174,8 +174,7 @@ class FFBMainWindow(QMainWindow):
         self.host_broadcast_timer.start()
         self.radio_state_timer.start()
         self.ad_guard_timer.start()
-        if _PSUTIL_OK:
-            self.auto_mute_timer.start()
+        self.auto_mute_timer.start()
 
         # Automatyczne sprawdzenie aktualizacji na GitHub po starcie aplikacji
         QTimer.singleShot(2500, lambda: self._check_for_updates(silent=True))
@@ -947,6 +946,19 @@ class FFBMainWindow(QMainWindow):
         ch = self.input_channel.text().strip()
         if ch:
             self.current_channel = ch
+            # Zasada: 1 kanał = max 1 host. Jeśli na kanale już nadaje inny host, zmuś do bycia klientem
+            if self.radio_mode == "HOST":
+                active_host = self.radio_sync_state.host_name if self.radio_sync_state.channel == ch else ""
+                if active_host and not self.is_channel_host:
+                    self.append_log(f"UWAGA: Kanał {ch} MHz ma już aktywnego hosta '{active_host}'. Przełączono w tryb ODBIORNIKA.")
+                    self.radio_mode = "CLIENT"
+                    self.is_channel_host = False
+                    self.btn_radio_mode.setText("📡 ODBIORNIK (Client)")
+                    self.btn_radio_mode.setObjectName("RadioClientButton")
+                    self.radio_host_panel.setVisible(False)
+                    self.radio_client_panel.setVisible(True)
+                    self._repolish(self.btn_radio_mode)
+
             role_txt = "NADAJNIK" if self.radio_mode == "HOST" else "ODBIORNIK"
             self.lbl_radio_status.setText(f"Kanał: {self.current_channel} MHz ({role_txt})")
             self.lbl_client_channel.setText(f"Kanał: {self.current_channel} MHz")
@@ -956,7 +968,10 @@ class FFBMainWindow(QMainWindow):
             self.append_log(f"Radio przełączone na kanał {self.current_channel} MHz ({role_txt}).")
 
     def _radio_toggle_mode(self):
-        """Przełączanie między HOST a CLIENT."""
+        """Przełączanie między HOST a CLIENT.
+        Zasada: 1 kanał = maksymalnie 1 host!
+        Tylko host może zmieniać muzykę. Reszta dopasowuje się do hosta (nigdy na odwrót).
+        """
         if self.radio_mode == "HOST":
             # Zatrzymaj ewentualny broadcast
             self._radio_stop_broadcast()
@@ -969,8 +984,22 @@ class FFBMainWindow(QMainWindow):
             self.radio_host_panel.setVisible(False)
             self.radio_client_panel.setVisible(True)
             self.lbl_radio_status.setText(f"Słuchasz kanału {self.current_channel} MHz")
-            self.append_log("Radio przełączone w tryb ODBIORNIKA.")
+            self.append_log("Radio przełączone w tryb ODBIORNIKA (dopasowujesz się do hosta).")
         else:
+            # Sprawdź czy kanał nie jest już hostowany przez innego gracza
+            active_host = self.radio_sync_state.host_name if self.radio_sync_state.channel == self.current_channel else ""
+            if active_host and not self.is_channel_host:
+                QMessageBox.warning(
+                    self,
+                    "Kanał zajęty (1 Kanał = 1 Host)",
+                    f"Kanał {self.current_channel} MHz jest już zajęty przez hosta '{active_host}'.\n\n"
+                    "Zasady MaroRadio:\n"
+                    "• 1 kanał = maksymalnie 1 host (nie więcej)!\n"
+                    "• Tylko host ma uprawnienia do zmiany i pauzowania muzyki.\n"
+                    "• Wszyscy pozostali gracze dopasowują się do hosta."
+                )
+                return
+
             self.radio_mode = "HOST"
             self.is_channel_host = True
             self.btn_radio_mode.setText("🎙️ NADAJNIK (Host)")
@@ -978,13 +1007,25 @@ class FFBMainWindow(QMainWindow):
             self.radio_host_panel.setVisible(True)
             self.radio_client_panel.setVisible(False)
             self.lbl_radio_status.setText(f"Nadajesz na kanale {self.current_channel} MHz")
-            self.append_log("Radio przełączone w tryb NADAJNIKA.")
+            self.append_log("Radio przełączone w tryb NADAJNIKA (jesteś jedynym hostem kanału).")
         self._repolish(self.btn_radio_mode)
         self._radio_apply_channel()
 
     def _radio_start_broadcast(self):
         """Sprawdza połączenie z modem FS i rozpoczyna nadawanie."""
         ch = self.current_channel
+
+        # Zasada: 1 kanał = 1 host (nie więcej!)
+        active_host = self.radio_sync_state.host_name if self.radio_sync_state.channel == ch else ""
+        if active_host and not self.is_channel_host:
+            QMessageBox.warning(
+                self,
+                "Błąd nadawania (1 Kanał = 1 Host)",
+                f"Nie można rozpocząć nadawania: na kanale {ch} MHz nadaje już host '{active_host}'!\n"
+                "Tylko host ma prawo zmieniać i nadawać muzykę. Reszta dopasowuje się jako odbiorcy."
+            )
+            return
+
         if not self.radio_engine.can_host(ch):
             # Może kanał jest już hostowany lub brak wolnych slotów
             if self.radio_engine.is_channel_hosted(ch):
@@ -1281,18 +1322,43 @@ class FFBMainWindow(QMainWindow):
         self.ad_guard.tick()
 
     def _radio_auto_mute_check(self):
-        """Co 3s sprawdza uruchomione aplikacje głosowe (Discord/Signal) i ułatwia anty-pogłos."""
+        """Co 3s sprawdza uruchomione aplikacje głosowe (Discord/Signal) i automatycznie wycisza przeglądarkę YT,
+        dzięki czemu muzyka nie trafia do mikrofonu i nie powoduje echa/pogłosu na kanale głosowym.
+        Synchronizacja JS nadal działa w tle w 100%.
+        """
         if not hasattr(self, "audio_manager"):
             return
         detected = self.audio_manager.detect_active_voice_apps()
-        if detected and not self._radio_auto_mute_active:
-            self._radio_auto_mute_active = True
+        if detected:
             apps_str = ", ".join(detected)
-            self.append_log(f"Radio: Wykryto aplikację głosową ({apps_str}) — funkcja anty-pogłosu gotowa.")
-            if hasattr(self, "btn_radio_mute") and not self._radio_browser_muted:
-                self.btn_radio_mute.setToolTip(f"Wykryto {apps_str} — kliknij, aby wyciszyć przeglądarkę i uniknąć echa!")
-        elif not detected and self._radio_auto_mute_active:
-            self._radio_auto_mute_active = False
+            if not self._radio_auto_mute_active:
+                self._radio_auto_mute_active = True
+                self.append_log(f"🎙️ Auto-Mute: Wykryto aplikację głosową ({apps_str}) — automatycznie wyciszono przeglądarkę YT (brak pogłosu).")
+
+            # Automatycznie wycisz dźwięk przeglądarki jeśli nie jest jeszcze wyciszona
+            if not self._radio_browser_muted:
+                self._radio_browser_muted = True
+                if hasattr(self, "btn_radio_mute"):
+                    self.btn_radio_mute.setChecked(True)
+                    self.btn_radio_mute.setText(f"🔇 Wyciszono automatycznie ({apps_str})")
+                    self.btn_radio_mute.setObjectName("StopButton")
+                    self._repolish(self.btn_radio_mute)
+                for slot in self.radio_engine.slots:
+                    if slot.page is not None:
+                        slot.page.setAudioMuted(True)
+        else:
+            if self._radio_auto_mute_active:
+                self._radio_auto_mute_active = False
+                self.append_log("🎙️ Auto-Mute: Aplikacje głosowe nieaktywne — przywrócono dźwięk przeglądarki.")
+                self._radio_browser_muted = False
+                if hasattr(self, "btn_radio_mute"):
+                    self.btn_radio_mute.setChecked(False)
+                    self.btn_radio_mute.setText("🎙️ Wycisz przeglądarkę (anty-pogłos Discord/Signal)")
+                    self.btn_radio_mute.setObjectName("PresetChip")
+                    self._repolish(self.btn_radio_mute)
+                for slot in self.radio_engine.slots:
+                    if slot.page is not None:
+                        slot.page.setAudioMuted(False)
 
     def _radio_client_local_pause(self):
         """Lokalna pauza/wznowienie odtwarzacza po stronie klienta."""
