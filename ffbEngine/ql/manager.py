@@ -12,12 +12,7 @@ class QLManager:
 
     def __init__(self, base_dir: Optional[str] = None):
         if base_dir is None:
-            # Check modern ffbEngine/qlDatabase first
-            cand = os.path.join(os.path.dirname(os.path.dirname(__file__)), "qlDatabase")
-            if os.path.isdir(cand):
-                base_dir = cand
-            else:
-                base_dir = os.path.join(os.path.dirname(__file__), "database")
+            base_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "qlDatabase")
         self.base_dir = os.path.abspath(base_dir)
         self.surfaces_dir = os.path.join(self.base_dir, "surfaces")
         self.vehicles_dir = os.path.join(self.base_dir, "vehicles")

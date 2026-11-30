@@ -3,7 +3,7 @@
 from .models import QLSurfaceModel, QLVehicleModel
 from .parser import QLParser
 from .manager import QLManager
-from .compiler import QLCompiler, CompiledQLRuntime
+from .compiler import QLCompiler, QLBinaryCompiler, QLBinaryPackage, TargetWheelProfile, KNOWN_WHEEL_PROFILES
 from .shader_parser import QLShaderLexer, QLShaderParser
 from .vm import QLShaderVM
 
@@ -13,7 +13,10 @@ __all__ = [
     "QLParser",
     "QLManager",
     "QLCompiler",
-    "CompiledQLRuntime",
+    "QLBinaryCompiler",
+    "QLBinaryPackage",
+    "TargetWheelProfile",
+    "KNOWN_WHEEL_PROFILES",
     "QLShaderLexer",
     "QLShaderParser",
     "QLShaderVM",

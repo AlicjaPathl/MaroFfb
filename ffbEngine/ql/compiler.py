@@ -271,50 +271,8 @@ class QLBinaryCompiler:
         return output_ffb_path
 
 
-# Preserved CompiledQLRuntime for high-performance physics lookup
-class CompiledQLRuntime:
-    """Precomputed, zero-allocation runtime representation of active QL vehicle & surface."""
-
-    def __init__(self, surface: QLSurfaceModel, vehicle: QLVehicleModel):
-        self.surface = surface
-        self.vehicle = vehicle
-
-        self.fy_points: List[Tuple[float, float]] = vehicle.curves.get("pacejka_lateral_fy", [])
-        self.mz_points: List[Tuple[float, float]] = vehicle.curves.get("aligning_moment_mz", [])
-        self.hyd_assist_points: List[Tuple[float, float]] = vehicle.curves.get("hydraulic_assist_map", [])
-
-        self.caster_rad = math.radians(vehicle.caster_angle_deg)
-        self.cos_caster = math.cos(self.caster_rad)
-        self.sin_caster = math.sin(self.caster_rad)
-        self.mass_kg = vehicle.mass_tonnes * 1000.0
-        self.lock_deg = vehicle.steering_lock_deg
-
-        self.surface_boost = surface.low_torque_boost
-        self.vehicle_boost = vehicle.torque_scale_low_nm
-
-    def evaluate_lateral_force(self, slip_angle_rad: float, vertical_load_n: float) -> float:
-        sign = 1.0 if slip_angle_rad >= 0.0 else -1.0
-        if self.fy_points:
-            norm_fy = linear_interpolate_curve(self.fy_points, abs(slip_angle_rad))
-            return float(sign * norm_fy * vertical_load_n)
-        bx = 10.0 * abs(slip_angle_rad)
-        return float(sign * math.sin(1.3 * math.atan(bx)) * vertical_load_n)
-
-    def evaluate_aligning_moment(self, slip_angle_rad: float, vertical_load_n: float) -> float:
-        sign = 1.0 if slip_angle_rad >= 0.0 else -1.0
-        if self.mz_points:
-            norm_mz = linear_interpolate_curve(self.mz_points, abs(slip_angle_rad))
-            return float(sign * norm_mz * vertical_load_n * 0.15)
-        trail = math.exp(-abs(slip_angle_rad) * 7.5) * 0.035
-        return float(sign * math.sin(1.2 * math.atan(8.0 * abs(slip_angle_rad))) * vertical_load_n * trail)
-
-
 class QLCompiler:
-    """Compiles QL Surface and Vehicle models into a CompiledQLRuntime or binary .ffb packages."""
-
-    @staticmethod
-    def compile(surface: QLSurfaceModel, vehicle: QLVehicleModel) -> CompiledQLRuntime:
-        return CompiledQLRuntime(surface=surface, vehicle=vehicle)
+    """Compiles QL scripts into device-specific binary .ffb packages."""
 
     @staticmethod
     def compile_binary(ql_source: str, target_wheel: Optional[TargetWheelProfile] = None, script_id: str = "script") -> QLBinaryPackage:
