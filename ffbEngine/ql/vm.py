@@ -37,6 +37,7 @@ class QLShaderVM:
         self.uniforms: Dict[str, Any] = {}
         self.in_bindings: Dict[str, int] = {}
         self.functions: Dict[str, FunctionDef] = {}
+        self.event_handlers: Dict[str, Any] = {}
 
         # Built-in shader intrinsics
         self.intrinsics: Dict[str, Callable[..., Any]] = {
@@ -82,6 +83,9 @@ class QLShaderVM:
 
         for f in program.functions:
             self.functions[f.name] = f
+
+        for eh in program.event_handlers:
+            self.event_handlers[eh.event_name] = eh
 
     @classmethod
     def from_source(cls, source_code: str) -> "QLShaderVM":
@@ -154,6 +158,56 @@ class QLShaderVM:
 
         out_f = float(local_scope.get("out_force", self.read_memory(self.REG_OUT_FORCE)))
         return out_f
+
+    def execute_update(self, dt: float = 0.02) -> float:
+        """Executes void update(float dt) or falls back to void main()."""
+        self.write_memory(self.REG_DELTA_TIME, dt)
+        if "update" in self.functions:
+            func = self.functions["update"]
+            local_scope: Dict[str, Any] = {
+                "dt": dt,
+                "out_force": 0.0,
+                "speed_kmh": self.read_memory(self.REG_SPEED_KMH),
+                "steer_angle": self.read_memory(self.REG_STEER_NORM),
+                "engine_rpm": self.read_memory(self.REG_ENGINE_RPM),
+                "gear": self.read_memory(self.REG_GEAR),
+                "wheel_slip": [
+                    self.read_memory(self.REG_WHEEL_SLIP_FL),
+                    self.read_memory(self.REG_WHEEL_SLIP_FR),
+                    self.read_memory(self.REG_WHEEL_SLIP_RL),
+                    self.read_memory(self.REG_WHEEL_SLIP_RR),
+                ],
+                "accel_lat": self.read_memory(self.REG_ACCEL_LAT),
+                "accel_lon": self.read_memory(self.REG_ACCEL_LON),
+            }
+            for var_name, addr in self.in_bindings.items():
+                local_scope[var_name] = self.read_memory(addr)
+
+            if func.params:
+                local_scope[func.params[0][1]] = dt
+
+            self._execute_statements(func.body, local_scope)
+            return float(local_scope.get("out_force", self.read_memory(self.REG_OUT_FORCE)))
+        else:
+            return self.execute_main()
+
+    def dispatch_event(self, event_name: str, *args) -> None:
+        """Executes event block on <event_name>(...) with positional arguments."""
+        if event_name not in self.event_handlers:
+            return
+
+        eh = self.event_handlers[event_name]
+        local_scope: Dict[str, Any] = {
+            "out_force": self.read_memory(self.REG_OUT_FORCE),
+            "speed_kmh": self.read_memory(self.REG_SPEED_KMH),
+            "steer_angle": self.read_memory(self.REG_STEER_NORM),
+            "engine_rpm": self.read_memory(self.REG_ENGINE_RPM),
+            "gear": self.read_memory(self.REG_GEAR),
+        }
+        for (p_type, p_name), val in zip(eh.params, args):
+            local_scope[p_name] = float(val) if isinstance(val, (int, float)) else val
+
+        self._execute_statements(eh.body, local_scope)
 
     def _execute_statements(self, stmts: List[Statement], scope: Dict[str, Any]) -> Optional[Any]:
         for s in stmts:

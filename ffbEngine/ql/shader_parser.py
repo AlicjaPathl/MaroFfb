@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple, Dict, Any
 from .shader_ast import (
-    Program, Declaration, FunctionDef, Statement, Assignment,
+    Program, Declaration, FunctionDef, EventHandlerDef, Statement, Assignment,
     VarDeclaration, IfStatement, ReturnStatement, Expression,
     NumberLiteral, Identifier, BinaryOp, UnaryOp, FunctionCall,
     IndexAccess, MemoryAccess
@@ -32,8 +32,8 @@ class Token:
 
 
 KEYWORDS = {
-    "in", "out", "uniform", "var", "float", "int", "vec2", "vec4", "float2", "float4",
-    "void", "if", "else", "return", "true", "false",
+    "in", "out", "uniform", "var", "float", "int", "bool", "vec2", "vec4", "float2", "float4",
+    "void", "if", "else", "return", "true", "false", "on",
 }
 
 
@@ -193,7 +193,9 @@ class QLShaderParser:
                 continue
 
             tok = self.peek()
-            if tok.value in ("in", "out", "uniform", "var"):
+            if tok.value == "on":
+                prog.event_handlers.append(self.parse_event_handler())
+            elif tok.value in ("in", "out", "uniform", "var"):
                 prog.declarations.append(self.parse_declaration())
             elif tok.value in ("void", "float", "int", "vec2", "vec4", "float2", "float4"):
                 # Could be a function or a global var
@@ -253,6 +255,25 @@ class QLShaderParser:
                 continue
             body.append(self.parse_statement())
         return FunctionDef(ret_type, name, params, body)
+
+    def parse_event_handler(self) -> EventHandlerDef:
+        self.expect("on")
+        event_name = self.expect_identifier()
+        self.expect("(")
+        params: List[Tuple[str, str]] = []
+        while not self.match(")"):
+            p_type = self.advance().value
+            p_name = self.expect_identifier()
+            params.append((p_type, p_name))
+            self.match(",")
+
+        self.expect("{")
+        body: List[Statement] = []
+        while not self.match("}"):
+            if self.match(";"):
+                continue
+            body.append(self.parse_statement())
+        return EventHandlerDef(event_name, params, body)
 
     def parse_statement(self) -> Statement:
         tok = self.peek()

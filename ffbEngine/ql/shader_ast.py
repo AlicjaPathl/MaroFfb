@@ -15,12 +15,13 @@ class ASTNode:
 class Program(ASTNode):
     declarations: List[Declaration] = field(default_factory=list)
     functions: List[FunctionDef] = field(default_factory=list)
+    event_handlers: List[EventHandlerDef] = field(default_factory=list)
 
 
 @dataclass
 class Declaration(ASTNode):
     qualifier: str  # "in", "out", "uniform", "var"
-    var_type: str   # "float", "int", "vec2", "vec4", "float4"
+    var_type: str   # "float", "int", "bool", "void", "vec2", "vec4", "float4"
     name: str
     address: Optional[int] = None  # e.g. 0x10 from : @0x10
     default_value: Optional[Expression] = None
@@ -30,6 +31,14 @@ class Declaration(ASTNode):
 class FunctionDef(ASTNode):
     return_type: str
     name: str
+    params: List[Tuple[str, str]] = field(default_factory=list)  # [(type, name)]
+    body: List[Statement] = field(default_factory=list)
+
+
+@dataclass
+class EventHandlerDef(ASTNode):
+    """Event-driven execution block: on <event_name>(<params>) { <body> }."""
+    event_name: str
     params: List[Tuple[str, str]] = field(default_factory=list)  # [(type, name)]
     body: List[Statement] = field(default_factory=list)
 

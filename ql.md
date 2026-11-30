@@ -1,12 +1,31 @@
-# Quantum Layout (`.ql`) — Specyfikacja Systemu Fizyki i FFB
+# QL – Force Feedback Scripting Language
 
-Dokumentacja techniczna formatu plików `.ql` (Quantum Layout) w ekosystemie **MaroFFB** dla silnika `ffbEngine`.
+QL to prosty, kompilowany język programowania o składni zbliżonej do klasycznego C, przeznaczony do tworzenia skryptów sterujących silnikiem Force Feedback. Obsługuje podstawowe typy danych (`int`, `float`, `bool`, `void`), własne funkcje, warunki oraz dwa modele wykonywania kodu: cykliczny (`update()`) i zdarzeniowy (`on`). Skrypt określa zachowanie silnika w konkretnych sytuacjach, natomiast fizyką i generowaniem siły zajmuje się FFB Engine.
+
+Pliki źródłowe `.ql` są kompilowane do własnego formatu binarnego `.ffb`. **Kompilacja odbywa się osobno dla konkretnego modelu kierownicy.** Kompilator wykrywa lub pyta użytkownika o docelową kierownicę, a następnie pobiera lub odczytuje jej API, dostępne możliwości, zakresy siły FFB, obsługiwane efekty i inne parametry sprzętowe. Na tej podstawie dostosowuje kompilację, sprawdza kompatybilność skryptu i generuje plik `.ffb` przeznaczony dla wybranego urządzenia.
+
+Głównym celem QL jest prostota, wydajność, przewidywalność oraz możliwość tworzenia skryptów FFB niezależnie od konkretnej gry i modelu kierownicy.
 
 ---
 
-## 1. Wprowadzenie do formatu `.ql`
+## 1. Wprowadzenie do formatu `.ql` i kompilatora `.ffb`
 
-Pliki z rozszerzeniem `.ql` (Quantum Layout) to ustrukturyzowane, wysoce precyzyjne definicje fizyki zachowania podłoża, dynamiki zawieszenia, geometrii układu kierowniczego oraz charakterystyki silnika i napędu. Format został zaprojektowany z myślą o:
+Struktura plików projektu:
+- `ffbEngine/qlDatabase/`: **Wyłącznie pliki `.ql`** (100 nawierzchni w `surfaces/`, 100 pojazdów w `vehicles/`, skrypty w `scripts/`).
+- `ffbEngine/qlScripts/`: **Wyłącznie narzędzia `.py`** (`compiler_cli.py`, `validator.py`, `generator.py`, `benchmark.py`, `migrator.py`).
+- `ffbEngine/ql/`: **Wyłącznie silnik kodu `.py`** (`compiler.py`, `vm.py`, `shader_parser.py`, `shader_ast.py`, `manager.py`, `models.py`).
+
+### Jak skompilować skrypt `.ql` do binarnego `.ffb` dla wybranej kierownicy:
+```bash
+# Auto-detekcja podłączonej kierownicy:
+python -m ffbEngine.qlScripts.compiler_cli ffbEngine/qlDatabase/scripts/tractor_ffb.ql
+
+# Wymuszenie kompilacji pod kierownicę 1.6 - 1.8 Nm (Mega Odczucia):
+python -m ffbEngine.qlScripts.compiler_cli ffbEngine/qlDatabase/scripts/tractor_ffb.ql -w generic_1_8nm -o ffbEngine/qlDatabase/scripts/tractor_ffb.ffb
+
+# Kompilacja pod inną kierownicę (np. Logitech G29, Thrustmaster T300, Fanatec CSL DD):
+python -m ffbEngine.qlScripts.compiler_cli ffbEngine/qlDatabase/scripts/tractor_ffb.ql -w logitech_g29
+```
 
 1. **Uniwersalności symulatorów**: Obsługa Farming Simulator (FS22, FS25), Euro Truck Simulator 2 / ATS, Assetto Corsa oraz BeamNG.drive poprzez zintegrowane adaptery telemetryczne.
 2. **Kierownicach o niskim momencie obrotowym (1.6 – 1.8 Nm)**: Dedykowane sekcje wzmocnienia detali, kompensacji tarcia wewnętrznego przekładni zębatych/paskowych oraz eliminacji martwej strefy silnika bez obcinania szczytowej siły.

@@ -416,6 +416,55 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertNotEqual(force, 0.0)
         self.assertLessEqual(abs(force), 32767.0)
 
+    def test_ql_binary_compiler_and_target_wheel_ffb(self):
+        from ffbEngine.ql.compiler import QLBinaryCompiler, QLBinaryPackage, KNOWN_WHEEL_PROFILES
+        from ffbEngine.ql.vm import QLShaderVM
+
+        script_path = "ffbEngine/qlDatabase/scripts/tractor_ffb.ql"
+        self.assertTrue(os.path.isfile(script_path))
+
+        with open(script_path, "r", encoding="utf-8") as f:
+            source = f.read()
+
+        # 1. Kompilacja pod kierownicę 1.6 - 1.8 Nm
+        comp_1_8 = QLBinaryCompiler(target_wheel=KNOWN_WHEEL_PROFILES["generic_1_8nm"])
+        pkg_1_8 = comp_1_8.compile_source(source, script_id="tractor_ffb")
+        raw_1_8 = pkg_1_8.serialize()
+        self.assertTrue(raw_1_8.startswith(b"MFFB"))
+
+        deser_1_8 = QLBinaryPackage.deserialize(raw_1_8)
+        self.assertEqual(deser_1_8.target_wheel.peak_torque_nm, 1.8)
+        self.assertEqual(deser_1_8.target_wheel.power_curve_gamma, 0.72)
+        self.assertTrue(deser_1_8.has_update)
+        self.assertIn("gear_change", deser_1_8.event_names)
+        self.assertIn("collision", deser_1_8.event_names)
+        self.assertIn("slip_loss", deser_1_8.event_names)
+
+        # 2. Kompilacja pod kierownicę Direct Drive (Simucube 25 Nm)
+        comp_dd = QLBinaryCompiler(target_wheel=KNOWN_WHEEL_PROFILES["simucube_pro"])
+        pkg_dd = comp_dd.compile_source(source, script_id="tractor_ffb_dd")
+        raw_dd = pkg_dd.serialize()
+        deser_dd = QLBinaryPackage.deserialize(raw_dd)
+        self.assertEqual(deser_dd.target_wheel.peak_torque_nm, 25.0)
+        self.assertEqual(deser_dd.target_wheel.power_curve_gamma, 1.0)
+
+        # 3. Wykonanie cykliczne update() i zdarzenia on w VM
+        vm = QLShaderVM.from_source(deser_1_8.source_code)
+        vm.load_telemetry({"speed": 28.0, "steer": 0.4, "rpm": 1900.0, "slip": 0.08}, dt=0.001)
+
+        f_update = vm.execute_update(dt=0.001)
+        self.assertIsInstance(f_update, float)
+
+        # Wywołanie zdarzenia on gear_change
+        vm.dispatch_event("gear_change", 1, 2)
+        f_gear = vm.read_memory(vm.REG_OUT_FORCE)
+        self.assertEqual(f_gear, 2400.0)
+
+        # Wywołanie zdarzenia on collision
+        vm.dispatch_event("collision", 400.0)
+        f_coll = vm.read_memory(vm.REG_OUT_FORCE)
+        self.assertEqual(f_coll, 1400.0)
+
 
 if __name__ == "__main__":
     unittest.main()
