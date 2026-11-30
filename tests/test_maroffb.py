@@ -138,6 +138,7 @@ class TestMaroFfbV1(unittest.TestCase):
         self.assertEqual(win.tabs.count(), 8)
         self.assertTrue(hasattr(win, "slider_fs_centering"))
         self.assertTrue(hasattr(win, "btn_check_update"))
+        self.assertTrue(hasattr(win, "_prompt_first_run_install"))
         self.assertTrue(hasattr(win, "chat_view"))
         win.close()
 

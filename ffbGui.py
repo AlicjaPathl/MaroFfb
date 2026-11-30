@@ -2044,6 +2044,27 @@ class FFBMainWindow(QMainWindow):
         else:
             self.btn_apply_update.setEnabled(self._pending_update is not None)
 
+    def _prompt_first_run_install(self):
+        """Proponuje instalację aplikacji w stałej lokalizacji przy pierwszym uruchomieniu .exe."""
+        if is_installed() or is_running_from_install_dir():
+            return
+        reply = QMessageBox.question(
+            self,
+            f"Instalacja {APP_NAME}",
+            f"Czy chcesz zainstalować {APP_NAME} v{APP_VERSION} w stałym folderze systemowym "
+            "i utworzyć skróty (Menu Start / Pulpit)?\n\n"
+            "Ułatwi to automatyczne aktualizacje w przyszłości.",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        ok, msg = install_first_run(sys.executable)
+        self.append_log(f"Instalacja aplikacji: {msg}")
+        if ok:
+            QMessageBox.information(self, f"Instalacja {APP_NAME}", msg)
+        else:
+            QMessageBox.warning(self, f"Instalacja {APP_NAME}", msg)
+
     def _scan_games(self):
         self._discovered_games = self.game_discovery.scan()
         self._refresh_games_list()
